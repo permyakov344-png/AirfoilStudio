@@ -3277,16 +3277,20 @@ function polyLength(pts) {
    (в файле один КЦВ, другой по часовой). Если обе башни пустить «по длине
    контура», они поедут в противоположных направлениях: одна по обводу, вторая
    уже по отверстию — проволока растягивается, синхронизации нет.
-   Поэтому контур приводится к одному направлению (КЦВ), находится прорезь
-   «обвод → отверстие» и обход делится на две фазы одинакового смысла у обеих
-   башен:
-     • отверстие (от входа через прорезь и обратно к ней),
-     • остаток обвода до входа.
-   Отверстие — та из двух цепочек между концами прорези, у которой меньше
-   площадь: обвод всегда крупнее в разы, поэтому выбор устойчив.
-   Начало контура ставится в точку входа в отверстие, чтобы старт реза у обеих
-   башен был одинаковым. Дальше обе башни идут по фазам с одинаковым числом
-   точек, поэтому в прорезь и в отверстие они входят на одном кадре. */
+   Поэтому контур приводится к одному направлению (КЦВ), находится прорезь и
+   обход делится на фазы одинакового смысла у обеих башен. Губы прорези — четыре
+   точки: две там, где прорезь выходит на обвод, две там, где подходит к вырезу.
+   Между ними четыре фазы:
+     • стенка прорези (от обвода внутрь),
+     • вырез,
+     • стенка прорези (из выреза наружу),
+     • остаток обвода.
+   Губа на обводе — та из двух цепочек между концами прорези, у которой больше
+   площадь (вырез всегда меньше обвода), поэтому выбор устойчив. Если вторая
+   пара губ не находится, обход делится на две фазы: вырез с прорезью и обвод.
+   Начало контура ставится в губу, где прорезь выходит на обвод, чтобы старт
+   реза у обеих башен был одинаковым. Дальше обе башни идут по фазам с одинаковым
+   числом точек, поэтому в паз и в вырез они входят и выходят на одном кадре. */
 function cadPlan(prof) {
   var p = (prof && prof.pts || []).filter(q => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1]));
   var cl = [];
@@ -3342,10 +3346,21 @@ function cadPlan(prof) {
     entry = arc[mi];
   }
 
-  // прорезь: две несоседние точки ближе всех, но обе части контура заметные —
-  // иначе это не прорезь, а тонкая кромка. Заодно зазор должен быть в разы
-  // меньше габарита: иначе «ближайшей парой» окажутся две точки плоского торца.
-  var tot = Math.abs(signedArea(p0));
+  // Прорезь — это зазор в материале: две несоседние точки ближе всех, обе части
+  // контура заметные, а середина отрезка между ними лежит в пустоте. У тонкой
+  // кромки (конец профиля) такая середина остаётся внутри материала, поэтому
+  // ложных срабатываний нет и жёсткого порога по габариту не нужно: прорезь
+  // распознаётся и на крупной детали, где зазор шире 2% диагонали.
+  var sgn = signedArea(p0);
+  var tot = Math.abs(sgn);
+  var wideAt = (a, i, j) => {
+    // обе части контура заметные
+    var s = signedArea(a.slice(i, j + 1));
+    return Math.abs(s) >= tot * 0.03 && Math.abs(sgn - s) >= tot * 0.03;
+  };
+  var voidAt = (a, i, j) => !pointInPoly(
+  // между точками пустота
+  [(a[i][0] + a[j][0]) / 2, (a[i][1] + a[j][1]) / 2], a);
   var dgX0 = Infinity,
     dgX1 = -Infinity,
     dgY0 = Infinity,
@@ -3366,23 +3381,24 @@ function cadPlan(prof) {
     _iterator10.f();
   }
   var dg = Math.hypot(dgX1 - dgX0, dgY1 - dgY0) || 1;
-  var na = -1,
-    nb = -1,
-    nd = Infinity;
+  var gapMax = dg * 0.12; // шире — уже не прорезь
+  var gaps = [];
   for (var _i1 = 0; _i1 < n; _i1++) {
     for (var j = _i1 + 3; j < n; j++) {
       if (n - 1 - (j - _i1) < 3) continue;
       var d = Math.hypot(p0[_i1][0] - p0[j][0], p0[_i1][1] - p0[j][1]);
-      if (d > dg * 0.02 || d >= nd) continue; // прорезь всегда узкая
-      var a1 = Math.abs(signedArea(p0.slice(_i1, j + 1)));
-      var a2 = Math.abs(tot - a1);
-      if (a1 < tot * 0.03 || a2 < tot * 0.03) continue;
-      nd = d;
-      na = _i1;
-      nb = j;
+      if (d > gapMax) continue;
+      if (!wideAt(p0, _i1, j) || !voidAt(p0, _i1, j)) continue;
+      var s = signedArea(p0.slice(_i1, j + 1));
+      gaps.push({
+        i: _i1,
+        j,
+        d,
+        own: Math.min(Math.abs(s), Math.abs(sgn - s))
+      });
     }
   }
-  if (na < 0) return {
+  if (!gaps.length) return {
     pts: p0,
     seg,
     arc,
@@ -3390,8 +3406,23 @@ function cadPlan(prof) {
     entry,
     legs: null
   };
+  gaps.sort((a, b) => a.d - b.d);
 
-  // Что из двух цепочек — отверстие, а что обвод: отверстие всегда меньше
+  // Губа на обводе: у самой узкой щели «своя» часть контура больше, чем у губы
+  // у выреза (там она — только вырез), поэтому среди почти одинаковых по зазору
+  // берём ту, у которой эта часть крупнее — от порядка обхода в файле это
+  // не зависит.
+  var nd = gaps[0].d;
+  var mouth = gaps[0];
+  for (var _i10 = 0, _gaps = gaps; _i10 < _gaps.length; _i10++) {
+    var _g = _gaps[_i10];
+    if (_g.d > nd * 1.02) break;
+    if (_g.own > mouth.own) mouth = _g;
+  }
+  var na = mouth.i,
+    nb = mouth.j;
+
+  // Что из двух цепочек — вырез, а что обвод: вырез всегда меньше
   // по площади. Обвод крупнее в разы, поэтому сравнение устойчиво.
   var ha = na,
     hb = nb;
@@ -3402,16 +3433,34 @@ function cadPlan(prof) {
     hb = na;
   }
 
-  // Поворот: индекс 0 — точка входа в отверстие (она же старт реза).
+  // Поворот: индекс 0 — губа, где прорезь выходит на обвод (она же старт реза).
   var q0 = p0.slice(ha).concat(p0.slice(0, ha));
   var k0 = (hb - ha + n) % n;
-  return cadPlanTail(q0, k0);
+
+  // Вторая пара губ — там, где прорезь подходит к вырезу. Малую цепочку делим
+  // ещё раз: стенка прорези, вырез, стенка прорези, обвод. Фазы идут с одинаковым
+  // числом точек у обеих башен, поэтому в паз проволока входит и из выреза
+  // выходит на одном кадре и у корня, и у конца.
+  var ia = -1,
+    ib = -1,
+    id = Infinity;
+  for (var _i11 = 1; _i11 <= k0 - 5; _i11++) {
+    for (var _j = _i11 + 3; _j <= k0 - 2; _j++) {
+      var _d = Math.hypot(q0[_i11][0] - q0[_j][0], q0[_i11][1] - q0[_j][1]);
+      if (_d >= id || _d > gapMax) continue;
+      if (!wideAt(q0, _i11, _j) || !voidAt(q0, _i11, _j)) continue;
+      id = _d;
+      ia = _i11;
+      ib = _j;
+    }
+  }
+  return cadPlanTail(q0, ia >= 0 ? [ia, ib, k0] : [k0]);
 }
 
-/* Хвост плана: у повёрнутого контура свой периметр, участки — «отверстие»,
-   «остаток обвода». Две фазы у обеих башен, поэтому прорезь и отверстие
-   проходятся на одних кадрах. */
-function cadPlanTail(q0, k0) {
+/* Хвост плана: у повёрнутого контура свой периметр, обход режется на фазы по
+   индексам губ. Фаз одинаковое число у обеих башен, поэтому прорезь, вырез и
+   выход из него проходятся на одних кадрах. */
+function cadPlanTail(q0, ks) {
   var n = q0.length,
     seg = [],
     arc = [0];
@@ -3425,35 +3474,66 @@ function cadPlanTail(q0, k0) {
     arc.push(per);
   }
   if (!(per > 1e-9)) return null;
-  var holeLen = clamp(arc[k0], 0, per);
+  var cuts = (ks || []).map(k => clamp(k | 0, 1, n - 1)).sort((a, b) => a - b);
+  var legs = [];
+  var prev = 0;
+  var _iterator11 = _createForOfIteratorHelper(cuts),
+    _step11;
+  try {
+    for (_iterator11.s(); !(_step11 = _iterator11.n()).done;) {
+      var k = _step11.value;
+      if (k <= prev) continue;
+      legs.push(clamp(arc[k] - arc[prev], 0, per));
+      prev = k;
+    }
+  } catch (err) {
+    _iterator11.e(err);
+  } finally {
+    _iterator11.f();
+  }
+  legs.push(Math.max(0, per - arc[prev]));
   return {
     pts: q0,
     seg,
     arc,
     per,
     entry: 0,
-    holeAt: k0,
-    legs: [holeLen, Math.max(0, per - holeLen)]
+    legs
   };
 }
 
-/* Сколько точек реза отдать каждому из двух участков (отверстие → остаток
-   обвода): одно и то же число у корня и конца, чтобы прорезь, отверстие и
-   выход из него резались на одних кадрах. */
+/* Сколько точек реза отдать каждой фазе: одно и то же число у корня и конца,
+   чтобы прорезь, вырез, выход из него и обвод резались на одних кадрах.
+   Раскладка общая только когда у обеих башен одинаковая разметка контура —
+   иначе синхронизировать нечего, и обе идут равномерно по длине. */
 function cadShare(p1, p2, N) {
+  if (!p1 || !p2 || !p1.legs || !p2.legs) return null;
+  var K = p1.legs.length;
+  if (K < 2 || K !== p2.legs.length) return null;
   N = Math.max(4, N | 0);
-  var L = [0, 0];
-  for (var _i10 = 0, _arr = [p1, p2]; _i10 < _arr.length; _i10++) {
-    var pl = _arr[_i10];
-    if (!pl || !pl.legs) continue;
-    for (var k = 0; k < 2; k++) L[k] += pl.legs[k] / pl.per;
+  var L = new Array(K).fill(0);
+  for (var _i12 = 0, _arr = [p1, p2]; _i12 < _arr.length; _i12++) {
+    var pl = _arr[_i12];
+    for (var k = 0; k < K; k++) L[k] += pl.legs[k] / pl.per;
   }
-  var sum = L[0] + L[1];
+  var sum = L.reduce((a, b) => a + b, 0);
   if (!(sum > 0)) return null;
   var nmax = N - 1; // замыкающий шаг входа отдельным кадром
-  var a = Math.max(6, Math.round(nmax * L[0] / sum));
-  if (a > nmax - 6) a = Math.max(6, nmax - 6);
-  return [a, Math.max(6, nmax - a)];
+  var min = 6; // на каждую фазу — минимум станций
+  if (nmax < K * min) return null;
+  var rest = nmax - K * min;
+  var parts = L.map(v => rest * v / sum);
+  var out = parts.map(v => min + Math.floor(v));
+  var order = parts.map((v, k) => ({
+    k,
+    f: v - Math.floor(v)
+  })).sort((a, b) => b.f - a.f);
+  var left = nmax - out.reduce((a, b) => a + b, 0);
+  for (var i = 0; left > 0; i = (i + 1) % K) {
+    out[order[i].k]++;
+    left--;
+  }
+  return out;
 }
 
 /* Смещение открытой цепочки на r. dir = +1 — наружу от её площади (в отход для
@@ -3509,14 +3589,15 @@ function offsetCadPath(pts, holeEnd, r) {
   var oo = offsetChain(outer, r, +1); // наружу от детали — в отход
   var out = pts.map(q => q.slice());
   for (var i = 1; i < k; i++) out[i] = ho[i];
-  for (var _i11 = k + 1; _i11 < n; _i11++) out[_i11] = oo[_i11 - k];
+  for (var _i13 = k + 1; _i13 < n; _i13++) out[_i13] = oo[_i13 - k];
   return out;
 }
 
 /* То же, что buildEnd, но контур берётся из CAD целиком: обвод со всеми
    внутренними контурами и прорезями. Точки ставятся по длине контура, а если
-   передан план (cadPlan) и раскладка (cadShare) — участки «обвод / отверстие /
-   остаток» проходятся в том же порядке и с тем же числом точек у обеих башен. */
+   передан план (cadPlan) и раскладка (cadShare) — фазы (стенка прорези, вырез,
+   стенка прорези, обвод) проходятся в том же порядке и с тем же числом точек
+   у обеих башен. */
 function buildEndCad(cfg, prof, N, plan, share) {
   var pl = plan || cadPlan(prof);
   if (!pl) return null;
@@ -3546,9 +3627,9 @@ function buildEndCad(cfg, prof, N, plan, share) {
   };
   var out = [];
   if (share && pl.legs) {
-    // Две фазы: отверстие (от входа через прорезь) и остаток обвода.
-    // Внутри фазы точки стоят равномерно, число точек общее для обеих башен,
-    // поэтому прорезь, отверстие и выход из него совпадают по кадрам.
+    // Фазы (сколько их ни будет): внутри каждой точки стоят равномерно, а число
+    // точек общее для обеих башен, поэтому прорезь, вырез и выход из него
+    // совпадают по кадрам у корня и у конца.
     var t0 = pl.entry;
     for (var k = 0; k < pl.legs.length; k++) {
       var cnt = Math.max(1, share[k] | 0),
@@ -3564,7 +3645,10 @@ function buildEndCad(cfg, prof, N, plan, share) {
   if (kf > 0) {
     // Прорезь есть — обвод и вырез смещаются каждый в свою сторону (см. offsetCadPath).
     // Без прорези (share не задан) контур один, работает общий offsetPoly.
-    c = share && pl.legs ? offsetCadPath(c, Math.max(1, Math.min(c.length - 3, share[0] | 0)), kf / 2) : offsetPoly(c, kf / 2);
+    // holeEnd — индекс первой точки обвода: все фазы до неё (стенки прорези и
+    // сам вырез) уходят в отход внутрь, обвод наружу.
+    var holeEnd = share ? share.slice(0, share.length - 1).reduce((a, b) => a + (b | 0), 0) : 0;
+    c = share && pl.legs ? offsetCadPath(c, Math.max(1, Math.min(c.length - 3, holeEnd)), kf / 2) : offsetPoly(c, kf / 2);
   }
   return {
     pts: c,
@@ -3833,20 +3917,20 @@ function computeCut() {
     xmax = -Infinity,
     ymin = Infinity,
     ymax = -Infinity;
-  var _iterator11 = _createForOfIteratorHelper(R.pts.concat(T.pts)),
-    _step11;
+  var _iterator12 = _createForOfIteratorHelper(R.pts.concat(T.pts)),
+    _step12;
   try {
-    for (_iterator11.s(); !(_step11 = _iterator11.n()).done;) {
-      var _p3 = _step11.value;
+    for (_iterator12.s(); !(_step12 = _iterator12.n()).done;) {
+      var _p3 = _step12.value;
       if (_p3[0] < xmin) xmin = _p3[0];
       if (_p3[0] > xmax) xmax = _p3[0];
       if (_p3[1] < ymin) ymin = _p3[1];
       if (_p3[1] > ymax) ymax = _p3[1];
     }
   } catch (err) {
-    _iterator11.e(err);
+    _iterator12.e(err);
   } finally {
-    _iterator11.f();
+    _iterator12.f();
   }
   var W = Math.max(10, +CFG.bw || 400);
   var H = Math.max(10, +CFG.bh || 250);
@@ -3884,11 +3968,11 @@ function computeCut() {
   var idxBot = fx => n1 + Math.round(n1 / Math.PI * Math.acos(clamp(1 - 2 * fx, -1, 1)));
   var kk = Math.max(0, cutKerf()) / 2;
   var cav = [];
-  var _iterator12 = _createForOfIteratorHelper(dxfMode ? [] : sparDefsResolved()),
-    _step12;
+  var _iterator13 = _createForOfIteratorHelper(dxfMode ? [] : sparDefsResolved()),
+    _step13;
   try {
     var _loop4 = function _loop4() {
-      var def = _step12.value;
+      var def = _step13.value;
       var cR = buildCavity(CFG.root, def, "root");
       var cT = buildCavity(CFG.tip, def, "tip");
       if (!cR || !cT) return 1; // continue
@@ -3969,13 +4053,13 @@ function computeCut() {
         last: Math.max(iInR, iInT, iOutR, iOutT)
       });
     };
-    for (_iterator12.s(); !(_step12 = _iterator12.n()).done;) {
+    for (_iterator13.s(); !(_step13 = _iterator13.n()).done;) {
       if (_loop4()) continue;
     }
   } catch (err) {
-    _iterator12.e(err);
+    _iterator13.e(err);
   } finally {
-    _iterator12.f();
+    _iterator13.f();
   }
   var ops = [];
   var push = (rapid, r, t) => {
@@ -4086,8 +4170,8 @@ function computeCut() {
     b0: Infinity,
     b1: -Infinity
   };
-  for (var _i12 = 0; _i12 < ops.length; _i12++) {
-    var P = toTowers(ops[_i12].L, ops[_i12].R, M);
+  for (var _i14 = 0; _i14 < ops.length; _i14++) {
+    var P = toTowers(ops[_i14].L, ops[_i14].R, M);
     if (P[0][0] < tw.x0) tw.x0 = P[0][0];
     if (P[0][0] > tw.x1) tw.x1 = P[0][0];
     if (P[0][1] < tw.y0) tw.y0 = P[0][1];
@@ -4362,8 +4446,8 @@ function renderCut() {
   var box = [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]].map(q => v(q[0], q[1], q[2]));
   var edges = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
   ctx.beginPath();
-  for (var _i13 = 0, _edges = edges; _i13 < _edges.length; _i13++) {
-    var _edges$_i = _slicedToArray(_edges[_i13], 2),
+  for (var _i15 = 0, _edges = edges; _i15 < _edges.length; _i15++) {
+    var _edges$_i = _slicedToArray(_edges[_i15], 2),
       i = _edges$_i[0],
       j = _edges$_i[1];
     ctx.moveTo(box[i][0], box[i][1]);
@@ -4375,8 +4459,8 @@ function renderCut() {
   ctx.strokeStyle = "rgba(130,160,200,.35)";
   ctx.lineWidth = 2;
   ctx.beginPath();
-  for (var _i14 = 0, _arr2 = [0, span]; _i14 < _arr2.length; _i14++) {
-    var x = _arr2[_i14];
+  for (var _i16 = 0, _arr2 = [0, span]; _i16 < _arr2.length; _i16++) {
+    var x = _arr2[_i16];
     var a = v(x, yBase, zLo),
       b = v(x, yBase, zHi);
     ctx.moveTo(a[0], a[1]);
@@ -4391,9 +4475,9 @@ function renderCut() {
   ctx.strokeStyle = "rgba(78,161,255,.22)";
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (var _i15 = 0; _i15 < C.R.pts.length; _i15 += stepI) {
-    var _a = v(x0, C.T.pts[_i15][1], C.T.pts[_i15][0]);
-    var _b = v(x1, C.R.pts[_i15][1], C.R.pts[_i15][0]);
+  for (var _i17 = 0; _i17 < C.R.pts.length; _i17 += stepI) {
+    var _a = v(x0, C.T.pts[_i17][1], C.T.pts[_i17][0]);
+    var _b = v(x1, C.R.pts[_i17][1], C.R.pts[_i17][0]);
     ctx.moveTo(_a[0], _a[1]);
     ctx.lineTo(_b[0], _b[1]);
   }
@@ -4401,7 +4485,7 @@ function renderCut() {
 
   // торцы заготовки: контур и пройденная часть (нервюры живут на блоке, не на башнях)
   var _loop5 = function _loop5() {
-    var _arr3$_i = _slicedToArray(_arr3[_i16], 3),
+    var _arr3$_i = _slicedToArray(_arr3[_i18], 3),
       side = _arr3$_i[0],
       pts = _arr3$_i[1],
       col = _arr3$_i[2];
@@ -4411,9 +4495,9 @@ function renderCut() {
     ctx.globalAlpha = .3;
     var sm = cutOutline(pts);
     ctx.beginPath();
-    for (var _i17 = 0; _i17 < sm.length; _i17++) {
-      var q = v(xSide, sm[_i17][1], sm[_i17][0]);
-      if (_i17 === 0) ctx.moveTo(q[0], q[1]);else ctx.lineTo(q[0], q[1]);
+    for (var _i19 = 0; _i19 < sm.length; _i19++) {
+      var q = v(xSide, sm[_i19][1], sm[_i19][0]);
+      if (_i19 === 0) ctx.moveTo(q[0], q[1]);else ctx.lineTo(q[0], q[1]);
     }
     ctx.closePath();
     ctx.stroke();
@@ -4432,8 +4516,8 @@ function renderCut() {
         ctx.stroke();
       };
       ctx.lineWidth = 2.2;
-      for (var _i18 = 1; _i18 <= st.i && _i18 < SIM.pts.length; _i18++) {
-        drawSeg(side ? SIM.pts[_i18 - 1].L : SIM.pts[_i18 - 1].R, side ? SIM.pts[_i18].L : SIM.pts[_i18].R, SIM.pts[_i18].rapid);
+      for (var _i20 = 1; _i20 <= st.i && _i20 < SIM.pts.length; _i20++) {
+        drawSeg(side ? SIM.pts[_i20 - 1].L : SIM.pts[_i20 - 1].R, side ? SIM.pts[_i20].L : SIM.pts[_i20].R, SIM.pts[_i20].rapid);
       }
       if (st.f > 1e-6 && SIM.pts[st.i]) {
         drawSeg(side ? SIM.pts[st.i].L : SIM.pts[st.i].R, side ? st.L : st.R, st.rapid);
@@ -4441,19 +4525,19 @@ function renderCut() {
       ctx.setLineDash([]);
     }
   };
-  for (var _i16 = 0, _arr3 = [[0, C.T.pts, "#4ea1ff"], [1, C.R.pts, "#38d39f"]]; _i16 < _arr3.length; _i16++) {
+  for (var _i18 = 0, _arr3 = [[0, C.T.pts, "#4ea1ff"], [1, C.R.pts, "#38d39f"]]; _i18 < _arr3.length; _i18++) {
     _loop5();
   }
 
   // лонжерон(ы): контуры полостей на торцах заготовки + образующие
   if (C.spar) {
-    var _iterator13 = _createForOfIteratorHelper(C.spar),
-      _step13;
+    var _iterator14 = _createForOfIteratorHelper(C.spar),
+      _step14;
     try {
-      for (_iterator13.s(); !(_step13 = _iterator13.n()).done;) {
-        var cv = _step13.value;
-        for (var _i19 = 0, _arr4 = [[0, cv.sT.pts], [1, cv.sR.pts]]; _i19 < _arr4.length; _i19++) {
-          var _arr4$_i = _slicedToArray(_arr4[_i19], 2),
+      for (_iterator14.s(); !(_step14 = _iterator14.n()).done;) {
+        var cv = _step14.value;
+        for (var _i21 = 0, _arr4 = [[0, cv.sT.pts], [1, cv.sR.pts]]; _i21 < _arr4.length; _i21++) {
+          var _arr4$_i = _slicedToArray(_arr4[_i21], 2),
             side = _arr4$_i[0],
             pts = _arr4$_i[1];
           var xSide = side ? x1 : x0;
@@ -4461,9 +4545,9 @@ function renderCut() {
           ctx.lineWidth = 1.6;
           ctx.setLineDash([5, 4]);
           ctx.beginPath();
-          for (var _i20 = 0; _i20 < pts.length; _i20++) {
-            var q = v(xSide, pts[_i20][1], pts[_i20][0]);
-            if (_i20) ctx.lineTo(q[0], q[1]);else ctx.moveTo(q[0], q[1]);
+          for (var _i22 = 0; _i22 < pts.length; _i22++) {
+            var q = v(xSide, pts[_i22][1], pts[_i22][0]);
+            if (_i22) ctx.lineTo(q[0], q[1]);else ctx.moveTo(q[0], q[1]);
           }
           if (!cv.open) ctx.closePath(); // у открытого паза грань на обводе не замыкаем
           ctx.stroke();
@@ -4475,18 +4559,18 @@ function renderCut() {
         var pa = cv.sT.pts,
           pb = cv.sR.pts; // слева корневая (x1), справа концевая (x0)
         var stp = Math.max(1, Math.floor(pa.length / 12));
-        for (var _i21 = 0; _i21 < pa.length; _i21 += stp) {
-          var p1 = v(x0, pa[_i21][1], pa[_i21][0]),
-            p2 = v(x1, pb[_i21][1], pb[_i21][0]);
+        for (var _i23 = 0; _i23 < pa.length; _i23 += stp) {
+          var p1 = v(x0, pa[_i23][1], pa[_i23][0]),
+            p2 = v(x1, pb[_i23][1], pb[_i23][0]);
           ctx.moveTo(p1[0], p1[1]);
           ctx.lineTo(p2[0], p2[1]);
         }
         ctx.stroke();
       }
     } catch (err) {
-      _iterator13.e(err);
+      _iterator14.e(err);
     } finally {
-      _iterator13.f();
+      _iterator14.f();
     }
     ctx.setLineDash([]);
   }
@@ -4495,8 +4579,8 @@ function renderCut() {
   // линии «корень → конец» за торцы заготовки (экстраполяция), а не сам профиль
   if (st) {
     var _P = toTowers(st.L, st.R);
-    for (var _i22 = 0, _arr5 = [[0, _P[0], "#8ec6ff"], [1, _P[1], "#7ee0b6"]]; _i22 < _arr5.length; _i22++) {
-      var _arr5$_i = _slicedToArray(_arr5[_i22], 3),
+    for (var _i24 = 0, _arr5 = [[0, _P[0], "#8ec6ff"], [1, _P[1], "#7ee0b6"]]; _i24 < _arr5.length; _i24++) {
+      var _arr5$_i = _slicedToArray(_arr5[_i24], 3),
         _side = _arr5$_i[0],
         cur = _arr5$_i[1],
         col = _arr5$_i[2];
@@ -4603,11 +4687,11 @@ function cutFitBox(B) {
     y0 = Infinity,
     y1 = -Infinity;
   if (fit && fit.length) {
-    var _iterator14 = _createForOfIteratorHelper(fit),
-      _step14;
+    var _iterator15 = _createForOfIteratorHelper(fit),
+      _step15;
     try {
-      for (_iterator14.s(); !(_step14 = _iterator14.n()).done;) {
-        var p = _step14.value;
+      for (_iterator15.s(); !(_step15 = _iterator15.n()).done;) {
+        var p = _step15.value;
         if (!isFinite(p[0]) || !isFinite(p[1])) continue;
         if (p[0] < x0) x0 = p[0];
         if (p[0] > x1) x1 = p[0];
@@ -4615,9 +4699,9 @@ function cutFitBox(B) {
         if (p[1] > y1) y1 = p[1];
       }
     } catch (err) {
-      _iterator14.e(err);
+      _iterator15.e(err);
     } finally {
-      _iterator14.f();
+      _iterator15.f();
     }
   }
   if (!isFinite(x0) && B) {
@@ -4648,11 +4732,11 @@ function cutFitBox(B) {
       nx1 = -Infinity,
       ny0 = Infinity,
       ny1 = -Infinity;
-    var _iterator15 = _createForOfIteratorHelper(now),
-      _step15;
+    var _iterator16 = _createForOfIteratorHelper(now),
+      _step16;
     try {
-      for (_iterator15.s(); !(_step15 = _iterator15.n()).done;) {
-        var _p4 = _step15.value;
+      for (_iterator16.s(); !(_step16 = _iterator16.n()).done;) {
+        var _p4 = _step16.value;
         if (!isFinite(_p4[0]) || !isFinite(_p4[1])) continue;
         if (_p4[0] < nx0) nx0 = _p4[0];
         if (_p4[0] > nx1) nx1 = _p4[0];
@@ -4660,9 +4744,9 @@ function cutFitBox(B) {
         if (_p4[1] > ny1) ny1 = _p4[1];
       }
     } catch (err) {
-      _iterator15.e(err);
+      _iterator16.e(err);
     } finally {
-      _iterator15.f();
+      _iterator16.f();
     }
     var q = 25,
       qm = (v, ref) => Math.ceil(Math.abs(v - ref) / q) * q * Math.sign(v - ref);
@@ -4808,8 +4892,8 @@ function syncHit(w, h, mx, my, st) {
   var m = VSYNC_MAP,
     t = 14;
   var best = null;
-  for (var _i23 = 0, _arr6 = [["root", LAST.R.pts], ["tip", LAST.T.pts]]; _i23 < _arr6.length; _i23++) {
-    var _arr6$_i = _slicedToArray(_arr6[_i23], 2),
+  for (var _i25 = 0, _arr6 = [["root", LAST.R.pts], ["tip", LAST.T.pts]]; _i25 < _arr6.length; _i25++) {
+    var _arr6$_i = _slicedToArray(_arr6[_i25], 2),
       key = _arr6$_i[0],
       pts = _arr6$_i[1];
     if (!pts || pts.length < 3) continue;
@@ -4818,20 +4902,20 @@ function syncHit(w, h, mx, my, st) {
       bx1 = -Infinity,
       by0 = Infinity,
       by1 = -Infinity;
-    var _iterator16 = _createForOfIteratorHelper(scr),
-      _step16;
+    var _iterator17 = _createForOfIteratorHelper(scr),
+      _step17;
     try {
-      for (_iterator16.s(); !(_step16 = _iterator16.n()).done;) {
-        var p = _step16.value;
+      for (_iterator17.s(); !(_step17 = _iterator17.n()).done;) {
+        var p = _step17.value;
         if (p[0] < bx0) bx0 = p[0];
         if (p[0] > bx1) bx1 = p[0];
         if (p[1] < by0) by0 = p[1];
         if (p[1] > by1) by1 = p[1];
       }
     } catch (err) {
-      _iterator16.e(err);
+      _iterator17.e(err);
     } finally {
-      _iterator16.f();
+      _iterator17.f();
     }
     if (mx < bx0 - t || mx > bx1 + t || my < by0 - t || my > by1 + t) continue;
     var dmin = Infinity;
@@ -4905,11 +4989,11 @@ function renderCutSync(ctx, w, h) {
 
   // полости лонжерона на каждом торце (если лонжерон включён)
   if (C.spar) {
-    var _iterator17 = _createForOfIteratorHelper(C.spar),
-      _step17;
+    var _iterator18 = _createForOfIteratorHelper(C.spar),
+      _step18;
     try {
-      for (_iterator17.s(); !(_step17 = _iterator17.n()).done;) {
-        var cv = _step17.value;
+      for (_iterator18.s(); !(_step18 = _iterator18.n()).done;) {
+        var cv = _step18.value;
         if (cv.sR && cv.sR.pts) drawContour(ctx, map, cv.sR.pts, {
           color: "#2f6f57",
           lw: 1
@@ -4920,9 +5004,9 @@ function renderCutSync(ctx, w, h) {
         });
       }
     } catch (err) {
-      _iterator17.e(err);
+      _iterator18.e(err);
     } finally {
-      _iterator17.f();
+      _iterator18.f();
     }
   }
 
@@ -5101,7 +5185,7 @@ function renderCut2D(ctx, w, h) {
     col: "#4ea1ff"
   }];
   var _loop6 = function _loop6() {
-    var pn = _panels[_i24];
+    var pn = _panels[_i26];
     var pl = pn.cx > half ? half : 0,
       pr = pl + half;
     // у каждой башни свой масштаб: увеличение одного торца не трогает другой
@@ -5200,23 +5284,23 @@ function renderCut2D(ctx, w, h) {
       ctx.strokeStyle = "#ffb454";
       ctx.lineWidth = 1.6;
       ctx.setLineDash([5, 4]);
-      var _iterator18 = _createForOfIteratorHelper(pn.spar),
-        _step18;
+      var _iterator19 = _createForOfIteratorHelper(pn.spar),
+        _step19;
       try {
-        for (_iterator18.s(); !(_step18 = _iterator18.n()).done;) {
-          var sp = _step18.value;
+        for (_iterator19.s(); !(_step19 = _iterator19.n()).done;) {
+          var sp = _step19.value;
           ctx.beginPath();
-          for (var _i25 = 0; _i25 < sp.pts.length; _i25++) {
-            var _q4 = sp.pts[_i25];
-            if (_i25 === 0) ctx.moveTo(X(_q4[0]), Y(_q4[1]));else ctx.lineTo(X(_q4[0]), Y(_q4[1]));
+          for (var _i27 = 0; _i27 < sp.pts.length; _i27++) {
+            var _q4 = sp.pts[_i27];
+            if (_i27 === 0) ctx.moveTo(X(_q4[0]), Y(_q4[1]));else ctx.lineTo(X(_q4[0]), Y(_q4[1]));
           }
           if (!sp.open) ctx.closePath(); // у открытого паза грань на обводе не замыкаем
           ctx.stroke();
         }
       } catch (err) {
-        _iterator18.e(err);
+        _iterator19.e(err);
       } finally {
-        _iterator18.f();
+        _iterator19.f();
       }
       ctx.setLineDash([]);
     }
@@ -5232,8 +5316,8 @@ function renderCut2D(ctx, w, h) {
         ctx.lineTo(X(b[0]), Y(b[1]));
         ctx.stroke();
       };
-      for (var _i26 = 1; _i26 <= st.i && _i26 < SIM.pts.length; _i26++) {
-        seg(SIM.pts[_i26 - 1][pn.side], SIM.pts[_i26][pn.side], SIM.pts[_i26].rapid);
+      for (var _i28 = 1; _i28 <= st.i && _i28 < SIM.pts.length; _i28++) {
+        seg(SIM.pts[_i28 - 1][pn.side], SIM.pts[_i28][pn.side], SIM.pts[_i28].rapid);
       }
       if (st.f > 1e-6 && SIM.pts[st.i]) seg(SIM.pts[st.i][pn.side], pn.cur, st.rapid);
       ctx.setLineDash([]);
@@ -5273,7 +5357,7 @@ function renderCut2D(ctx, w, h) {
     ctx.fillText(pn.title, 12 + (pn.cx > half ? half : 0), 18);
     ctx.restore();
   };
-  for (var _i24 = 0, _panels = panels; _i24 < _panels.length; _i24++) {
+  for (var _i26 = 0, _panels = panels; _i26 < _panels.length; _i26++) {
     _loop6();
   }
   // Пока тянешь — крупно показываем, куда встал сдвиг: иначе на мелком
@@ -5311,11 +5395,11 @@ function parseGcode(text) {
     Ry: new RegExp("(?:^|\\s)[" + cand(AX.Ry, "V") + "]\\s*(-?\\d+(?:\\.\\d+)?)", "i")
   };
   var pts = [];
-  var _iterator19 = _createForOfIteratorHelper(text.split(/\r?\n/)),
-    _step19;
+  var _iterator20 = _createForOfIteratorHelper(text.split(/\r?\n/)),
+    _step20;
   try {
-    for (_iterator19.s(); !(_step19 = _iterator19.n()).done;) {
-      var raw = _step19.value;
+    for (_iterator20.s(); !(_step20 = _iterator20.n()).done;) {
+      var raw = _step20.value;
       var line = raw.replace(/\([^)]*\)/g, "").replace(/^\s*N\d+\s*/i, "").trim();
       if (!line) continue;
       var g = line.match(/^G0*([01])\b/i);
@@ -5323,8 +5407,8 @@ function parseGcode(text) {
       var rapid = g[1] === "0";
       var v = {};
       var ok = true;
-      for (var _i27 = 0, _arr7 = ["Lx", "Ly", "Rx", "Ry"]; _i27 < _arr7.length; _i27++) {
-        var k = _arr7[_i27];
+      for (var _i29 = 0, _arr7 = ["Lx", "Ly", "Rx", "Ry"]; _i29 < _arr7.length; _i29++) {
+        var k = _arr7[_i29];
         var mm = line.match(re[k]);
         if (!mm) {
           ok = false;
@@ -5343,9 +5427,9 @@ function parseGcode(text) {
       });
     }
   } catch (err) {
-    _iterator19.e(err);
+    _iterator20.e(err);
   } finally {
-    _iterator19.f();
+    _iterator20.f();
   }
   return pts.length > 2 ? pts : null;
 }
@@ -5371,17 +5455,17 @@ function buildGcode() {
   L.push("G21");
   L.push("G90");
   L.push("G94");
-  var _iterator20 = _createForOfIteratorHelper(String(CFG.head || "").split(/\r?\n/)),
-    _step20;
+  var _iterator21 = _createForOfIteratorHelper(String(CFG.head || "").split(/\r?\n/)),
+    _step21;
   try {
-    for (_iterator20.s(); !(_step20 = _iterator20.n()).done;) {
-      var ln = _step20.value;
+    for (_iterator21.s(); !(_step21 = _iterator21.n()).done;) {
+      var ln = _step21.value;
       if (ln.trim()) L.push(ln.trim());
     }
   } catch (err) {
-    _iterator20.e(err);
+    _iterator21.e(err);
   } finally {
-    _iterator20.f();
+    _iterator21.f();
   }
   var AXPOS = {
     X: 0,
@@ -5427,17 +5511,17 @@ function buildGcode() {
     L.push(move(op.rapid ? "G0" : "G1", op.L, op.R, i === firstCut ? C.feed : null));
   }
   if (heated && CFG.off) L.push(CFG.off);
-  var _iterator21 = _createForOfIteratorHelper(String(CFG.foot || "").split(/\r?\n/)),
-    _step21;
+  var _iterator22 = _createForOfIteratorHelper(String(CFG.foot || "").split(/\r?\n/)),
+    _step22;
   try {
-    for (_iterator21.s(); !(_step21 = _iterator21.n()).done;) {
-      var _ln = _step21.value;
+    for (_iterator22.s(); !(_step22 = _iterator22.n()).done;) {
+      var _ln = _step22.value;
       if (_ln.trim()) L.push(_ln.trim());
     }
   } catch (err) {
-    _iterator21.e(err);
+    _iterator22.e(err);
   } finally {
-    _iterator21.f();
+    _iterator22.f();
   }
   L.push("M30");
   var out = L;
@@ -5449,7 +5533,7 @@ function buildGcode() {
 /* ================= заполнение форм ================= */
 function fillCutSelects() {
   var _loop7 = function _loop7() {
-    var _arr8$_i = _slicedToArray(_arr8[_i28], 2),
+    var _arr8$_i = _slicedToArray(_arr8[_i30], 2),
       id = _arr8$_i[0],
       key = _arr8$_i[1];
     var sel = $(id);
@@ -5465,7 +5549,7 @@ function fillCutSelects() {
     });
     sel.value = clamp(CFG[key].idx, 0, Math.max(0, S.profiles.length - 1));
   };
-  for (var _i28 = 0, _arr8 = [["#cRootProf", "root"], ["#cTipProf", "tip"]]; _i28 < _arr8.length; _i28++) {
+  for (var _i30 = 0, _arr8 = [["#cRootProf", "root"], ["#cTipProf", "tip"]]; _i30 < _arr8.length; _i30++) {
     if (_loop7()) continue;
   }
 }
@@ -5734,11 +5818,11 @@ function refreshCut(rebuild) {
   if (Math.abs(CFG.root.chord - CFG.tip.chord) < 0.5 && Math.abs(CFG.root.x - CFG.tip.x) < 0.01 && Math.abs(CFG.root.y - CFG.tip.y) < 0.01 && Math.abs(CFG.root.rot - CFG.tip.rot) < 0.01) w.push("Оба торца одинаковые — получится прямая призма.");
   if (CFG.tip.chord > CFG.root.chord) w.push("Хорда конца больше корня — проверь, так ли задумано.");
   if (CFG.spar && CFG.spar.on && LAST.spar) {
-    var _iterator22 = _createForOfIteratorHelper(LAST.spar),
-      _step22;
+    var _iterator23 = _createForOfIteratorHelper(LAST.spar),
+      _step23;
     try {
-      for (_iterator22.s(); !(_step22 = _iterator22.n()).done;) {
-        var cv = _step22.value;
+      for (_iterator23.s(); !(_step23 = _iterator23.n()).done;) {
+        var cv = _step23.value;
         var okR = cv.sR.pts.every(p => pointInPoly(p, LAST.R.pts));
         var okT = cv.sT.pts.every(p => pointInPoly(p, LAST.T.pts));
         if (!okR || !okT) {
@@ -5748,9 +5832,9 @@ function refreshCut(rebuild) {
         }
       }
     } catch (err) {
-      _iterator22.e(err);
+      _iterator23.e(err);
     } finally {
-      _iterator22.f();
+      _iterator23.f();
     }
   }
   $("#cWarn").textContent = w.join(" ");
@@ -5867,7 +5951,7 @@ function renderSparPreview() {
   }];
   var bad = [];
   var _loop8 = function _loop8() {
-    var row = _rows[_i29];
+    var row = _rows[_i31];
     var ch = row.ch,
       prof = row.prof,
       cy = row.cy;
@@ -5900,11 +5984,11 @@ function renderSparPreview() {
     // полости лонжерона
     var dimY = cy + rowH * 0.28;
     var dimStep = defs.length > 1 ? 12 : 0;
-    var _iterator23 = _createForOfIteratorHelper(defs),
-      _step23;
+    var _iterator24 = _createForOfIteratorHelper(defs),
+      _step24;
     try {
       var _loop9 = function _loop9() {
-        var def = _step23.value;
+        var def = _step24.value;
         var e = def[row.key] && typeof def[row.key] === "object" ? def[row.key] : {
           x: 0.3 * ch,
           y: 0
@@ -5975,8 +6059,8 @@ function renderSparPreview() {
           ctx.lineWidth = 1.3;
           ctx.setLineDash([3, 3]);
           ctx.fillStyle = col;
-          for (var _i30 = 0, _xs = xs; _i30 < _xs.length; _i30++) {
-            var _px = _xs[_i30];
+          for (var _i32 = 0, _xs = xs; _i32 < _xs.length; _i32++) {
+            var _px = _xs[_i32];
             var fxc = clamp((_px - padL) / Math.max(1, ch * sc), 0.02, 0.98);
             var ySurf = def.side === "bottom" ? yAtX(prepHalf(hh.lower, false), fxc) * ch : yAtX(prepHalf(hh.upper, true), fxc) * ch;
             var _py = cy - ySurf * sc;
@@ -6010,20 +6094,20 @@ function renderSparPreview() {
         ctx.fillText((def.label ? def.label + " " : "") + "X " + ex.toFixed(0) + " (" + (ex / ch * 100).toFixed(0) + "%)", (padL + sx) / 2 - 16, Math.min(my + 10, h - 3));
         dimY += dimStep;
       };
-      for (_iterator23.s(); !(_step23 = _iterator23.n()).done;) {
+      for (_iterator24.s(); !(_step24 = _iterator24.n()).done;) {
         _loop9();
       }
     } catch (err) {
-      _iterator23.e(err);
+      _iterator24.e(err);
     } finally {
-      _iterator23.f();
+      _iterator24.f();
     }
     var sizes = defs.map(d => d.kind === "box" ? "▭" + (+d.w || 24) + "×" + (+d.h || 12) : "Ø" + (+d.d || 16)).join("  ");
     ctx.fillStyle = "#8b9bb4";
     ctx.font = "10px Arial";
     ctx.fillText(row.name + " · хорда " + ch.toFixed(0) + " · " + sizes + " мм", padL, cy - rowH * 0.5 + 10);
   };
-  for (var _i29 = 0, _rows = rows; _i29 < _rows.length; _i29++) {
+  for (var _i31 = 0, _rows = rows; _i31 < _rows.length; _i31++) {
     _loop8();
   }
   if (info) {
@@ -6146,8 +6230,8 @@ function projSparSnap() {
     w2: +sp.w2 || 24,
     h2: +sp.h2 || 12
   };
-  for (var _i31 = 0, _arr9 = ["root", "tip", "root2", "tip2"]; _i31 < _arr9.length; _i31++) {
-    var k = _arr9[_i31];
+  for (var _i33 = 0, _arr9 = ["root", "tip", "root2", "tip2"]; _i33 < _arr9.length; _i33++) {
+    var k = _arr9[_i33];
     var v = sp[k];
     if (v && typeof v === "object") o[k] = {
       x: +v.x || 0,
@@ -6373,8 +6457,8 @@ function loadDxf() {
   try {
     var raw = JSON.parse(localStorage.getItem(LS_DXF) || "null");
     if (!raw || typeof raw !== "object") return;
-    for (var _i32 = 0, _arr0 = ["root", "tip"]; _i32 < _arr0.length; _i32++) {
-      var k = _arr0[_i32];
+    for (var _i34 = 0, _arr0 = ["root", "tip"]; _i34 < _arr0.length; _i34++) {
+      var k = _arr0[_i34];
       var d = raw[k];
       if (d && Array.isArray(d.pts) && d.pts.length > 3) {
         DXF[k] = {
@@ -6555,20 +6639,20 @@ function rawChordMM(raw) {
   if (!raw || raw.length < 4) return null;
   var xmin = Infinity,
     xmax = -Infinity;
-  var _iterator24 = _createForOfIteratorHelper(raw),
-    _step24;
+  var _iterator25 = _createForOfIteratorHelper(raw),
+    _step25;
   try {
-    for (_iterator24.s(); !(_step24 = _iterator24.n()).done;) {
-      var q = _step24.value;
+    for (_iterator25.s(); !(_step25 = _iterator25.n()).done;) {
+      var q = _step25.value;
       if (q && isFinite(q[0])) {
         if (q[0] < xmin) xmin = q[0];
         if (q[0] > xmax) xmax = q[0];
       }
     }
   } catch (err) {
-    _iterator24.e(err);
+    _iterator25.e(err);
   } finally {
-    _iterator24.f();
+    _iterator25.f();
   }
   var ch = xmax - xmin;
   if (!isFinite(ch) || ch < 10 || ch > 20000) return null;
@@ -6666,8 +6750,8 @@ function renderDxf() {
   var i2 = $("#dxfTipInfo");
   if (i2) i2.innerHTML = dxfSideInfo("tip");
   // поля размера: заполняем из DXF, но не дёргаем, пока в них пишут
-  for (var _i33 = 0, _arr1 = [["#dxfRootCh", "root"], ["#dxfTipCh", "tip"]]; _i33 < _arr1.length; _i33++) {
-    var _arr1$_i = _slicedToArray(_arr1[_i33], 2),
+  for (var _i35 = 0, _arr1 = [["#dxfRootCh", "root"], ["#dxfTipCh", "tip"]]; _i35 < _arr1.length; _i35++) {
+    var _arr1$_i = _slicedToArray(_arr1[_i35], 2),
       id = _arr1$_i[0],
       key = _arr1$_i[1];
     var el = $(id);
@@ -6768,6 +6852,12 @@ function applyCutWording(dxf) {
   if (sh) {
     sh.innerHTML = dxf ? dxfSyncOn() ? "Синхронизация включена — башни держатся вместе: <b>«Сдвиг X», «Сдвиг Y» и угол установки " + "у них общие</b>, рез идёт прямой призмой. Потяни любую башню в «Торцах 2D» или прямо " + "в виде «Синхронизация» — поедут обе." : "Каждый «Сдвиг X» двигает <b>только свою башню</b> — свой контур и его размер. " + "Перекос по задней кромке = сдвиг X концевой − сдвиг X корневой: <b id=\"cSweepHint\">0</b> мм. " + "<b>0</b> — обе задние кромки на одной глубине, больше нуля — концевая уходит глубже в блок. " + "Оба контура всегда стоят на концах заготовки." : "Каждый «Сдвиг X» двигает <b>только свою нервюру</b> — двигать крыло целиком можно полем " + "«от торца до ЗК». Стреловидность по ЗК = сдвиг X концевой − сдвиг X корневой: " + "<b id=\"cSweepHint\">0</b> мм. <b>0</b> — обе задние кромки на одной глубине (стреловидность " + "только по передней кромке), больше нуля — концевая уходит глубже в блок. Обе нервюры всегда " + "стоят на концах заготовки.";
     updSweepHint();
+  }
+  // Подсказка под холстом: в обычной «Пенорезке» про перетаскивание профиля не говорим —
+  // там мышью двигается только вид, как и было.
+  var vh = $("#vHint");
+  if (vh) {
+    vh.innerHTML = dxf ? "Колесо мыши — зум · перетаскивание — сдвиг (в 3D — поворот, с Shift — сдвиг) · " + "двойной щелчок — вернуть вид. Профиль можно потянуть за тело или контур влево-вправо " + "и вверх-вниз: «Сдвиг X» и «Сдвиг Y» этого торца идут плавно за курсором (точность 0.1 мм), " + "над профилем показывается текущее значение. Тот же сдвиг работает и в виде «Синхронизация» — " + "там снизу видно сдвиг башен по X и Y. Тянуть за пустое место или с Shift — сдвиг вида. " + "Каждая башня (левая и правая) увеличивается отдельно. Сетка — 10 мм, размеры по краям — в миллиметрах." : "Колесо мыши — зум · перетаскивание — сдвиг (в 3D — поворот, с Shift — сдвиг) · " + "двойной щелчок — вернуть вид. В «Торцах 2D» каждая башня (левая и правая) увеличивается " + "отдельно — приближается только та, над которой стоит курсор. " + "Сетка — 10 мм, размеры по краям — в миллиметрах.";
   }
   var mir = $("#cMirror");
   if (mir) {
@@ -6964,19 +7054,19 @@ function downloadBlob(name, blob) {
 function datText(name, pts, chord) {
   var ch = +chord || 1;
   var L = [name];
-  var _iterator25 = _createForOfIteratorHelper(pts),
-    _step25;
+  var _iterator26 = _createForOfIteratorHelper(pts),
+    _step26;
   try {
-    for (_iterator25.s(); !(_step25 = _iterator25.n()).done;) {
-      var _step25$value = _slicedToArray(_step25.value, 2),
-        x = _step25$value[0],
-        y = _step25$value[1];
+    for (_iterator26.s(); !(_step26 = _iterator26.n()).done;) {
+      var _step26$value = _slicedToArray(_step26.value, 2),
+        x = _step26$value[0],
+        y = _step26$value[1];
       L.push((x * ch).toFixed(6) + "  " + (y * ch).toFixed(6));
     }
   } catch (err) {
-    _iterator25.e(err);
+    _iterator26.e(err);
   } finally {
-    _iterator25.f();
+    _iterator26.f();
   }
   return L.join("\n") + "\n";
 }
@@ -7035,22 +7125,22 @@ function dxfText(name, pts, chord) {
     xmax = -Infinity,
     ymin = Infinity,
     ymax = -Infinity;
-  var _iterator26 = _createForOfIteratorHelper(P),
-    _step26;
+  var _iterator27 = _createForOfIteratorHelper(P),
+    _step27;
   try {
-    for (_iterator26.s(); !(_step26 = _iterator26.n()).done;) {
-      var _step26$value = _slicedToArray(_step26.value, 2),
-        x = _step26$value[0],
-        y = _step26$value[1];
+    for (_iterator27.s(); !(_step27 = _iterator27.n()).done;) {
+      var _step27$value = _slicedToArray(_step27.value, 2),
+        x = _step27$value[0],
+        y = _step27$value[1];
       if (x < xmin) xmin = x;
       if (x > xmax) xmax = x;
       if (y < ymin) ymin = y;
       if (y > ymax) ymax = y;
     }
   } catch (err) {
-    _iterator26.e(err);
+    _iterator27.e(err);
   } finally {
-    _iterator26.f();
+    _iterator27.f();
   }
   var f = v => (Math.round(v * 1e6) / 1e6).toFixed(6);
   var clean = t => String(t || "AIRFOIL").replace(/[^\wа-яА-Я .\-]+/gi, "").trim().toUpperCase().slice(0, 40) || "AIRFOIL";
@@ -7157,8 +7247,8 @@ function dxfText(name, pts, chord) {
   g(330, "0");
   g(100, "AcDbSymbolTable");
   g(70, "3");
-  for (var _i34 = 0, _arr10 = [["14", "BYBLOCK", ""], ["15", "BYLAYER", ""], ["16", "CONTINUOUS", "Solid line"]]; _i34 < _arr10.length; _i34++) {
-    var _arr10$_i = _slicedToArray(_arr10[_i34], 3),
+  for (var _i36 = 0, _arr10 = [["14", "BYBLOCK", ""], ["15", "BYLAYER", ""], ["16", "CONTINUOUS", "Solid line"]]; _i36 < _arr10.length; _i36++) {
+    var _arr10$_i = _slicedToArray(_arr10[_i36], 3),
       h = _arr10$_i[0],
       lt = _arr10$_i[1],
       desc = _arr10$_i[2];
@@ -7181,8 +7271,8 @@ function dxfText(name, pts, chord) {
   g(330, "0");
   g(100, "AcDbSymbolTable");
   g(70, "2");
-  for (var _i35 = 0, _arr11 = [["10", "0", "7"], ["11", "AIRFOIL", "3"]]; _i35 < _arr11.length; _i35++) {
-    var _arr11$_i = _slicedToArray(_arr11[_i35], 3),
+  for (var _i37 = 0, _arr11 = [["10", "0", "7"], ["11", "AIRFOIL", "3"]]; _i37 < _arr11.length; _i37++) {
+    var _arr11$_i = _slicedToArray(_arr11[_i37], 3),
       _h = _arr11$_i[0],
       lay = _arr11$_i[1],
       col = _arr11$_i[2];
@@ -7300,8 +7390,8 @@ function dxfText(name, pts, chord) {
   /* ---- BLOCKS ---- */
   g(0, "SECTION");
   g(2, "BLOCKS");
-  for (var _i36 = 0, _arr12 = [["20", "21", "*MODEL_SPACE", "1F"], ["1D", "23", "*PAPER_SPACE", "1B"]]; _i36 < _arr12.length; _i36++) {
-    var _arr12$_i = _slicedToArray(_arr12[_i36], 4),
+  for (var _i38 = 0, _arr12 = [["20", "21", "*MODEL_SPACE", "1F"], ["1D", "23", "*PAPER_SPACE", "1B"]]; _i38 < _arr12.length; _i38++) {
+    var _arr12$_i = _slicedToArray(_arr12[_i38], 4),
       bh = _arr12$_i[0],
       eh = _arr12$_i[1],
       bh2 = _arr12$_i[2],
@@ -7341,20 +7431,20 @@ function dxfText(name, pts, chord) {
   g(90, String(P.length));
   g(70, "1");
   g(43, f(0));
-  var _iterator27 = _createForOfIteratorHelper(P),
-    _step27;
+  var _iterator28 = _createForOfIteratorHelper(P),
+    _step28;
   try {
-    for (_iterator27.s(); !(_step27 = _iterator27.n()).done;) {
-      var _step27$value = _slicedToArray(_step27.value, 2),
-        _x3 = _step27$value[0],
-        _y2 = _step27$value[1];
+    for (_iterator28.s(); !(_step28 = _iterator28.n()).done;) {
+      var _step28$value = _slicedToArray(_step28.value, 2),
+        _x3 = _step28$value[0],
+        _y2 = _step28$value[1];
       g(10, f(_x3));
       g(20, f(_y2));
     }
   } catch (err) {
-    _iterator27.e(err);
+    _iterator28.e(err);
   } finally {
-    _iterator27.f();
+    _iterator28.f();
   }
   g(0, "ENDSEC");
 
@@ -7492,17 +7582,17 @@ function dxfVertPath(vts, closed) {
     out.push([vts[i][0], vts[i][1]]);
     if (vts[i][2]) {
       var arc = dxfBulgePts([vts[i][0], vts[i][1]], [vts[i + 1][0], vts[i + 1][1]], vts[i][2]);
-      var _iterator28 = _createForOfIteratorHelper(arc),
-        _step28;
+      var _iterator29 = _createForOfIteratorHelper(arc),
+        _step29;
       try {
-        for (_iterator28.s(); !(_step28 = _iterator28.n()).done;) {
-          var q = _step28.value;
+        for (_iterator29.s(); !(_step29 = _iterator29.n()).done;) {
+          var q = _step29.value;
           out.push(q);
         }
       } catch (err) {
-        _iterator28.e(err);
+        _iterator29.e(err);
       } finally {
-        _iterator28.f();
+        _iterator29.f();
       }
     }
   }
@@ -7512,17 +7602,17 @@ function dxfVertPath(vts, closed) {
   if (closed && vts.length > 2) {
     if (L[2]) {
       var _arc = dxfBulgePts([L[0], L[1]], [vts[0][0], vts[0][1]], L[2]);
-      var _iterator29 = _createForOfIteratorHelper(_arc),
-        _step29;
+      var _iterator30 = _createForOfIteratorHelper(_arc),
+        _step30;
       try {
-        for (_iterator29.s(); !(_step29 = _iterator29.n()).done;) {
-          var _q5 = _step29.value;
+        for (_iterator30.s(); !(_step30 = _iterator30.n()).done;) {
+          var _q5 = _step30.value;
           out.push(_q5);
         }
       } catch (err) {
-        _iterator29.e(err);
+        _iterator30.e(err);
       } finally {
-        _iterator29.f();
+        _iterator30.f();
       }
     }
     out.push([vts[0][0], vts[0][1]]);
@@ -7540,8 +7630,8 @@ function dxfEntity(pairs, i) {
     j++;
   }
   var one = code => {
-    for (var _i37 = 0, _data = data; _i37 < _data.length; _i37++) {
-      var _data$_i = _slicedToArray(_data[_i37], 2),
+    for (var _i39 = 0, _data = data; _i39 < _data.length; _i39++) {
+      var _data$_i = _slicedToArray(_data[_i39], 2),
         c = _data$_i[0],
         v = _data$_i[1];
       if (c === code) {
@@ -7568,13 +7658,13 @@ function dxfEntity(pairs, i) {
   }
   if (type === "LWPOLYLINE") {
     var vts = [];
-    var _iterator30 = _createForOfIteratorHelper(data),
-      _step30;
+    var _iterator31 = _createForOfIteratorHelper(data),
+      _step31;
     try {
-      for (_iterator30.s(); !(_step30 = _iterator30.n()).done;) {
-        var _step30$value = _slicedToArray(_step30.value, 2),
-          c = _step30$value[0],
-          v = _step30$value[1];
+      for (_iterator31.s(); !(_step31 = _iterator31.n()).done;) {
+        var _step31$value = _slicedToArray(_step31.value, 2),
+          c = _step31$value[0],
+          v = _step31$value[1];
         var x = parseFloat(v);
         if (c === 10) {
           if (isFinite(x)) vts.push([x, 0, 0]);
@@ -7585,9 +7675,9 @@ function dxfEntity(pairs, i) {
         }
       }
     } catch (err) {
-      _iterator30.e(err);
+      _iterator31.e(err);
     } finally {
-      _iterator30.f();
+      _iterator31.f();
     }
     var p = dxfVertPath(vts, closed);
     return {
@@ -7700,11 +7790,11 @@ function dxfJoin(paths, tol) {
       for (var dy = -1; dy <= 1; dy++) {
         var arr = ends.get(cx + dx + "," + (cy + dy));
         if (!arr) continue;
-        var _iterator31 = _createForOfIteratorHelper(arr),
-          _step31;
+        var _iterator32 = _createForOfIteratorHelper(arr),
+          _step32;
         try {
-          for (_iterator31.s(); !(_step31 = _iterator31.n()).done;) {
-            var e = _step31.value;
+          for (_iterator32.s(); !(_step32 = _iterator32.n()).done;) {
+            var e = _step32.value;
             if (e.i === self || busy[e.i]) continue;
             var p = live[e.i];
             var pt = e.s ? p[p.length - 1] : p[0];
@@ -7715,33 +7805,33 @@ function dxfJoin(paths, tol) {
             }
           }
         } catch (err) {
-          _iterator31.e(err);
+          _iterator32.e(err);
         } finally {
-          _iterator31.f();
+          _iterator32.f();
         }
       }
     }
     return best;
   }
   for (var i = 0; i < live.length; i++) reg(i);
-  for (var _i38 = 0; _i38 < live.length; _i38++) {
-    if (busy[_i38]) continue;
+  for (var _i40 = 0; _i40 < live.length; _i40++) {
+    if (busy[_i40]) continue;
     for (var dir = 0; dir < 2; dir++) {
       for (var guard = 0; guard < 20000; guard++) {
-        var p = live[_i38];
+        var p = live[_i40];
         var q = dir ? p[p.length - 1] : p[0];
-        var e = find(q, _i38);
+        var e = find(q, _i40);
         if (!e) break;
         var B = live[e.i];
         if (dir === 0) {
           if (e.s === 0) B = B.slice().reverse(); // конец B должен лечь на начало A
-          live[_i38] = B.slice(0, -1).concat(p);
+          live[_i40] = B.slice(0, -1).concat(p);
         } else {
           if (e.s === 1) B = B.slice().reverse(); // начало B должно лечь на конец A
-          live[_i38] = p.concat(B.slice(1));
+          live[_i40] = p.concat(B.slice(1));
         }
         busy[e.i] = true;
-        reg(_i38);
+        reg(_i40);
       }
     }
   }
@@ -7791,51 +7881,51 @@ function dxfTrimNeck(pts, diag) {
 /* Все пути файла → контур детали: внешний обвод по площади. */
 function dxfOutline(paths) {
   var clean = [];
-  var _iterator32 = _createForOfIteratorHelper(paths),
-    _step32;
+  var _iterator33 = _createForOfIteratorHelper(paths),
+    _step33;
   try {
-    for (_iterator32.s(); !(_step32 = _iterator32.n()).done;) {
-      var _p6 = _step32.value;
+    for (_iterator33.s(); !(_step33 = _iterator33.n()).done;) {
+      var _p6 = _step33.value;
       if (!_p6 || !Array.isArray(_p6)) continue;
       var _q6 = _p6.filter(z => Array.isArray(z) && isFinite(z[0]) && isFinite(z[1]));
       if (_q6.length >= 2) clean.push(_q6);
     }
   } catch (err) {
-    _iterator32.e(err);
+    _iterator33.e(err);
   } finally {
-    _iterator32.f();
+    _iterator33.f();
   }
   if (!clean.length) return null;
   var xmin = Infinity,
     xmax = -Infinity,
     ymin = Infinity,
     ymax = -Infinity;
-  for (var _i39 = 0, _clean = clean; _i39 < _clean.length; _i39++) {
-    var p = _clean[_i39];
-    var _iterator33 = _createForOfIteratorHelper(p),
-      _step33;
+  for (var _i41 = 0, _clean = clean; _i41 < _clean.length; _i41++) {
+    var p = _clean[_i41];
+    var _iterator34 = _createForOfIteratorHelper(p),
+      _step34;
     try {
-      for (_iterator33.s(); !(_step33 = _iterator33.n()).done;) {
-        var q = _step33.value;
+      for (_iterator34.s(); !(_step34 = _iterator34.n()).done;) {
+        var q = _step34.value;
         if (q[0] < xmin) xmin = q[0];
         if (q[0] > xmax) xmax = q[0];
         if (q[1] < ymin) ymin = q[1];
         if (q[1] > ymax) ymax = q[1];
       }
     } catch (err) {
-      _iterator33.e(err);
+      _iterator34.e(err);
     } finally {
-      _iterator33.f();
+      _iterator34.f();
     }
   }
   if (!isFinite(xmin + xmax + ymin + ymax)) return clean.sort((a, b) => b.length - a.length)[0] || null;
   var diag = Math.hypot(xmax - xmin, ymax - ymin) || 1;
   var best = null;
-  var _iterator34 = _createForOfIteratorHelper(dxfJoin(clean, diag * 0.0015)),
-    _step34;
+  var _iterator35 = _createForOfIteratorHelper(dxfJoin(clean, diag * 0.0015)),
+    _step35;
   try {
-    for (_iterator34.s(); !(_step34 = _iterator34.n()).done;) {
-      var ch = _step34.value;
+    for (_iterator35.s(); !(_step35 = _iterator35.n()).done;) {
+      var ch = _step35.value;
       // Перешеек не срезаем: если отверстие соединено с обводом прорезью, это и есть
       // готовый маршрут реза (обвод → прорезь → отверстие → обратно). Отдельные
       // замкнутые контуры остаются отдельными цепочками, их отсеивает площадь.
@@ -7848,9 +7938,9 @@ function dxfOutline(paths) {
       };
     }
   } catch (err) {
-    _iterator34.e(err);
+    _iterator35.e(err);
   } finally {
-    _iterator34.f();
+    _iterator35.f();
   }
   return best ? best.pts : null;
 }
@@ -7909,17 +7999,17 @@ function parseStep(text) {
   }
   var pts = [];
   if (best) {
-    var _iterator35 = _createForOfIteratorHelper(best),
-      _step35;
+    var _iterator36 = _createForOfIteratorHelper(best),
+      _step36;
     try {
-      for (_iterator35.s(); !(_step35 = _iterator35.n()).done;) {
-        var id = _step35.value;
+      for (_iterator36.s(); !(_step36 = _iterator36.n()).done;) {
+        var id = _step36.value;
         if (byId[id]) pts.push(byId[id]);
       }
     } catch (err) {
-      _iterator35.e(err);
+      _iterator36.e(err);
     } finally {
-      _iterator35.f();
+      _iterator36.f();
     }
   }
   if (pts.length < 4) pts = order.map(id => byId[id]);
@@ -7934,54 +8024,54 @@ function profileFromCad(raw) {
   var pts = (raw || []).filter(p => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1]));
   if (pts.length < 4) return null;
   var cl = [];
-  var _iterator36 = _createForOfIteratorHelper(pts),
-    _step36;
-  try {
-    for (_iterator36.s(); !(_step36 = _iterator36.n()).done;) {
-      var _q7 = _step36.value;
-      if (!cl.length || Math.hypot(_q7[0] - cl[cl.length - 1][0], _q7[1] - cl[cl.length - 1][1]) > 1e-9) cl.push(_q7);
-    }
-  } catch (err) {
-    _iterator36.e(err);
-  } finally {
-    _iterator36.f();
-  }
-  if (cl.length > 3 && Math.hypot(cl[0][0] - cl[cl.length - 1][0], cl[0][1] - cl[cl.length - 1][1]) <= 1e-9) cl.pop();
-  pts = cl;
-  if (pts.length < 4) return null;
-  var xmin = Infinity,
-    xmax = -Infinity;
   var _iterator37 = _createForOfIteratorHelper(pts),
     _step37;
   try {
     for (_iterator37.s(); !(_step37 = _iterator37.n()).done;) {
-      var _q8 = _step37.value;
-      if (_q8[0] < xmin) xmin = _q8[0];
-      if (_q8[0] > xmax) xmax = _q8[0];
+      var _q7 = _step37.value;
+      if (!cl.length || Math.hypot(_q7[0] - cl[cl.length - 1][0], _q7[1] - cl[cl.length - 1][1]) > 1e-9) cl.push(_q7);
     }
   } catch (err) {
     _iterator37.e(err);
   } finally {
     _iterator37.f();
   }
+  if (cl.length > 3 && Math.hypot(cl[0][0] - cl[cl.length - 1][0], cl[0][1] - cl[cl.length - 1][1]) <= 1e-9) cl.pop();
+  pts = cl;
+  if (pts.length < 4) return null;
+  var xmin = Infinity,
+    xmax = -Infinity;
+  var _iterator38 = _createForOfIteratorHelper(pts),
+    _step38;
+  try {
+    for (_iterator38.s(); !(_step38 = _iterator38.n()).done;) {
+      var _q8 = _step38.value;
+      if (_q8[0] < xmin) xmin = _q8[0];
+      if (_q8[0] > xmax) xmax = _q8[0];
+    }
+  } catch (err) {
+    _iterator38.e(err);
+  } finally {
+    _iterator38.f();
+  }
   var chord = xmax - xmin;
   if (!(chord > 1e-9)) return null;
   var eps = chord * 1e-7;
   var xs = pts.map(q => q[0]).sort((a, b) => a - b);
   var uniq = [];
-  var _iterator38 = _createForOfIteratorHelper(xs),
-    _step38;
+  var _iterator39 = _createForOfIteratorHelper(xs),
+    _step39;
   try {
-    for (_iterator38.s(); !(_step38 = _iterator38.n()).done;) {
-      var _x5 = _step38.value;
+    for (_iterator39.s(); !(_step39 = _iterator39.n()).done;) {
+      var _x5 = _step39.value;
       if (!uniq.length || _x5 - uniq[uniq.length - 1] > eps) uniq.push(_x5);
     }
 
     /* верх и низ обвода на станции x: вертикальный луч по всем отрезкам */
   } catch (err) {
-    _iterator38.e(err);
+    _iterator39.e(err);
   } finally {
-    _iterator38.f();
+    _iterator39.f();
   }
   function edgeY(x) {
     var up = -Infinity,
@@ -8010,8 +8100,8 @@ function profileFromCad(raw) {
   }
   var up = [],
     lo = [];
-  for (var _i40 = 0, _uniq = uniq; _i40 < _uniq.length; _i40++) {
-    var x = _uniq[_i40];
+  for (var _i42 = 0, _uniq = uniq; _i42 < _uniq.length; _i42++) {
+    var x = _uniq[_i42];
     var r = edgeY(x);
     if (!r) continue;
     up.push([x, r[0]]);
@@ -8021,8 +8111,8 @@ function profileFromCad(raw) {
   var y0 = (up[0][1] + lo[0][1]) / 2; // передняя кромка — середина торца
   var out = [];
   for (var i = up.length - 1; i >= 0; i--) out.push([(up[i][0] - xmin) / chord, (up[i][1] - y0) / chord]);
-  for (var _i41 = 0; _i41 < lo.length; _i41++) {
-    var q = [(lo[_i41][0] - xmin) / chord, (lo[_i41][1] - y0) / chord];
+  for (var _i43 = 0; _i43 < lo.length; _i43++) {
+    var q = [(lo[_i43][0] - xmin) / chord, (lo[_i43][1] - y0) / chord];
     var prev = out[out.length - 1];
     // плоский торец: верх и низ кромки стоят на одном x — обе точки нужны,
     // иначе толщина на торце схлопывается в ноль и контур получает «клюв»
@@ -8036,35 +8126,35 @@ function profileFromCad(raw) {
 function profilePoly(raw) {
   var pts = (raw || []).filter(p => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1]));
   var cl = [];
-  var _iterator39 = _createForOfIteratorHelper(pts),
-    _step39;
+  var _iterator40 = _createForOfIteratorHelper(pts),
+    _step40;
   try {
-    for (_iterator39.s(); !(_step39 = _iterator39.n()).done;) {
-      var q = _step39.value;
+    for (_iterator40.s(); !(_step40 = _iterator40.n()).done;) {
+      var q = _step40.value;
       if (!cl.length || Math.hypot(q[0] - cl[cl.length - 1][0], q[1] - cl[cl.length - 1][1]) > 1e-9) cl.push(q);
     }
   } catch (err) {
-    _iterator39.e(err);
+    _iterator40.e(err);
   } finally {
-    _iterator39.f();
+    _iterator40.f();
   }
   if (cl.length > 3 && Math.hypot(cl[0][0] - cl[cl.length - 1][0], cl[0][1] - cl[cl.length - 1][1]) <= 1e-9) cl.pop();
   pts = cl;
   if (pts.length < 3) return null;
   var xmin = Infinity,
     xmax = -Infinity;
-  var _iterator40 = _createForOfIteratorHelper(pts),
-    _step40;
+  var _iterator41 = _createForOfIteratorHelper(pts),
+    _step41;
   try {
-    for (_iterator40.s(); !(_step40 = _iterator40.n()).done;) {
-      var _q9 = _step40.value;
+    for (_iterator41.s(); !(_step41 = _iterator41.n()).done;) {
+      var _q9 = _step41.value;
       if (_q9[0] < xmin) xmin = _q9[0];
       if (_q9[0] > xmax) xmax = _q9[0];
     }
   } catch (err) {
-    _iterator40.e(err);
+    _iterator41.e(err);
   } finally {
-    _iterator40.f();
+    _iterator41.f();
   }
   var chord = xmax - xmin;
   if (!(chord > 1e-9)) return null;
@@ -8072,20 +8162,20 @@ function profilePoly(raw) {
   // начало координат по Y — середина передней кромки (там, где x = xmin)
   var sy = 0,
     sn = 0;
-  var _iterator41 = _createForOfIteratorHelper(pts),
-    _step41;
+  var _iterator42 = _createForOfIteratorHelper(pts),
+    _step42;
   try {
-    for (_iterator41.s(); !(_step41 = _iterator41.n()).done;) {
-      var _q0 = _step41.value;
+    for (_iterator42.s(); !(_step42 = _iterator42.n()).done;) {
+      var _q0 = _step42.value;
       if (Math.abs(_q0[0] - xmin) <= eps) {
         sy += _q0[1];
         sn++;
       }
     }
   } catch (err) {
-    _iterator41.e(err);
+    _iterator42.e(err);
   } finally {
-    _iterator41.f();
+    _iterator42.f();
   }
   var y0 = sn ? sy / sn : pts[0][1];
   return pts.map(q => [(q[0] - xmin) / chord, (q[1] - y0) / chord]);
@@ -8138,18 +8228,18 @@ function ribContourMM(prof, chord) {
   var pts = cutOutline(prof && prof.pts).map(([x, y]) => [x * chord, y * chord]);
   var ymin = Infinity,
     ymax = -Infinity;
-  var _iterator42 = _createForOfIteratorHelper(pts),
-    _step42;
+  var _iterator43 = _createForOfIteratorHelper(pts),
+    _step43;
   try {
-    for (_iterator42.s(); !(_step42 = _iterator42.n()).done;) {
-      var p = _step42.value;
+    for (_iterator43.s(); !(_step43 = _iterator43.n()).done;) {
+      var p = _step43.value;
       if (p[1] < ymin) ymin = p[1];
       if (p[1] > ymax) ymax = p[1];
     }
   } catch (err) {
-    _iterator42.e(err);
+    _iterator43.e(err);
   } finally {
-    _iterator42.f();
+    _iterator43.f();
   }
   return {
     pts,
@@ -8168,11 +8258,11 @@ function ribY(prof, upper, fx, chord) {
    и привязка к обводу берутся те же, что уходят в рез. */
 function ribCutoutsMM(endKey, prof, chord) {
   var out = [];
-  var _iterator43 = _createForOfIteratorHelper(sparDefsResolved()),
-    _step43;
+  var _iterator44 = _createForOfIteratorHelper(sparDefsResolved()),
+    _step44;
   try {
-    for (_iterator43.s(); !(_step43 = _iterator43.n()).done;) {
-      var def = _step43.value;
+    for (_iterator44.s(); !(_step44 = _iterator44.n()).done;) {
+      var def = _step44.value;
       var src = def[endKey] && typeof def[endKey] === "object" ? def[endKey] : {
         x: 0.3 * chord,
         y: 0
@@ -8207,7 +8297,7 @@ function ribCutoutsMM(endKey, prof, chord) {
         // устье — по самому обводу: дуга между стенками
         var _n = 24,
           arc = [];
-        for (var _i42 = 0; _i42 <= _n; _i42++) arc.push([clamp(x1 + (x2 - x1) * _i42 / _n, 0, chord), ribY(prof, up, (x1 + (x2 - x1) * _i42 / _n) / Math.max(1, chord), chord)]);
+        for (var _i44 = 0; _i44 <= _n; _i44++) arc.push([clamp(x1 + (x2 - x1) * _i44 / _n, 0, chord), ribY(prof, up, (x1 + (x2 - x1) * _i44 / _n) / Math.max(1, chord), chord)]);
         out.push({
           kind: "poly",
           yc,
@@ -8226,9 +8316,9 @@ function ribCutoutsMM(endKey, prof, chord) {
       }
     }
   } catch (err) {
-    _iterator43.e(err);
+    _iterator44.e(err);
   } finally {
-    _iterator43.f();
+    _iterator44.f();
   }
   return out;
 }
@@ -8304,8 +8394,8 @@ function ribSheetCanvas(e) {
   ctx.lineTo(X(0), Y(0) - 2.2 * P);
   ctx.moveTo(X(e.chord), Y(0));
   ctx.lineTo(X(e.chord), Y(0) - 2.2 * P);
-  for (var _i43 = 0, _arr13 = [0.25, 0.5, 0.75]; _i43 < _arr13.length; _i43++) {
-    var fr = _arr13[_i43];
+  for (var _i45 = 0, _arr13 = [0.25, 0.5, 0.75]; _i45 < _arr13.length; _i45++) {
+    var fr = _arr13[_i45];
     var xx = X(e.chord * fr);
     ctx.moveTo(xx, Y(0) - 2 * P);
     ctx.lineTo(xx, Y(0) + 2 * P);
@@ -8316,27 +8406,27 @@ function ribSheetCanvas(e) {
   ctx.font = Math.round(2.6 * P) + 'px "Segoe UI", Arial';
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
-  for (var _i44 = 0, _arr14 = [0.25, 0.5, 0.75]; _i44 < _arr14.length; _i44++) {
-    var _fr = _arr14[_i44];
+  for (var _i46 = 0, _arr14 = [0.25, 0.5, 0.75]; _i46 < _arr14.length; _i46++) {
+    var _fr = _arr14[_i46];
     ctx.fillText(String(_fr * 100), X(e.chord * _fr), Y(0) + 5.2 * P);
   }
 
   // вырезы лонжерона: штрихом, без подписей и размеров
   ctx.strokeStyle = "#111";
   ctx.lineWidth = 0.5 * P;
-  var _iterator44 = _createForOfIteratorHelper(cut),
-    _step44;
+  var _iterator45 = _createForOfIteratorHelper(cut),
+    _step45;
   try {
-    for (_iterator44.s(); !(_step44 = _iterator44.n()).done;) {
-      var c = _step44.value;
+    for (_iterator45.s(); !(_step45 = _iterator45.n()).done;) {
+      var c = _step45.value;
       dashPath(ctx, c.pts.map(p => [X(p[0]), Y(p[1])]), 2.6 * P, 1.4 * P, true);
     }
 
     // линейка 100 мм с шагом 10 — проверка масштаба после печати
   } catch (err) {
-    _iterator44.e(err);
+    _iterator45.e(err);
   } finally {
-    _iterator44.f();
+    _iterator45.f();
   }
   var barY = (topZone + ribH + 14) * P,
     barX = X(0),
@@ -8406,8 +8496,8 @@ function ribA4Pages(sheet, e) {
     }
   }
   var pages = [];
-  for (var _i45 = 0; _i45 < M; _i45++) {
-    var xS = _i45 * (printW - PDF_JOINT);
+  for (var _i47 = 0; _i47 < M; _i47++) {
+    var xS = _i47 * (printW - PDF_JOINT);
     var cv = document.createElement("canvas");
     cv.width = pW * P;
     cv.height = pH * P;
@@ -8422,7 +8512,7 @@ function ribA4Pages(sheet, e) {
     pc.textAlign = "left";
     pc.textBaseline = "alphabetic";
     pc.font = "600 " + Math.round(3.6 * P) + 'px "Segoe UI", Arial';
-    pc.fillText(e.title + " · " + (e.prof && e.prof.name || "—") + " · хорда " + Math.round(e.chord) + " мм" + (M > 1 ? " · лист " + (_i45 + 1) + " из " + M : ""), PDF_PAD * P, 10 * P);
+    pc.fillText(e.title + " · " + (e.prof && e.prof.name || "—") + " · хорда " + Math.round(e.chord) + " мм" + (M > 1 ? " · лист " + (_i47 + 1) + " из " + M : ""), PDF_PAD * P, 10 * P);
     // строка внизу листа
     pc.fillStyle = "#444";
     pc.font = Math.round(2.6 * P) + 'px "Segoe UI", Arial';
@@ -8507,8 +8597,8 @@ function ribPdf() {
     title: "КОНЦЕВАЯ НЕРВЮРА"
   }];
   var pages = [];
-  for (var _i46 = 0, _ends = ends; _i46 < _ends.length; _i46++) {
-    var e = _ends[_i46];
+  for (var _i48 = 0, _ends = ends; _i48 < _ends.length; _i48++) {
+    var e = _ends[_i48];
     ribA4Pages(ribSheetCanvas(e), e).forEach(p => pages.push(p));
   }
   var nm = ((rp.name === tp.name ? rp.name : rp.name + " - " + tp.name) || "профиль").replace(/[\\/:*?"<>|]+/g, "-").trim();
@@ -8849,23 +8939,23 @@ function init() {
   })();
   $("#pSeed").onclick = () => {
     var n = 0;
-    var _iterator45 = _createForOfIteratorHelper(seedProfiles()),
-      _step45;
+    var _iterator46 = _createForOfIteratorHelper(seedProfiles()),
+      _step46;
     try {
       var _loop1 = function _loop1() {
-        var sp = _step45.value;
+        var sp = _step46.value;
         if (!S.profiles.some(p => p.name === sp.name)) {
           S.profiles.push(sp);
           n++;
         }
       };
-      for (_iterator45.s(); !(_step45 = _iterator45.n()).done;) {
+      for (_iterator46.s(); !(_step46 = _iterator46.n()).done;) {
         _loop1();
       }
     } catch (err) {
-      _iterator45.e(err);
+      _iterator46.e(err);
     } finally {
-      _iterator45.f();
+      _iterator46.f();
     }
     saveProfiles();
     renderProfileList();
@@ -9027,7 +9117,7 @@ function init() {
   // Меняешь любое из полей — второе повторяет значение, рез остаётся прямой призмой.
   [["#cRootX", "#cTeOff"], ["#cRootY", "#cTipY"], ["#cRootRot", "#cTipRot"]].forEach(pair => {
     var _loop10 = function _loop10() {
-      var _arr15$_i = _slicedToArray(_arr15[_i47], 2),
+      var _arr15$_i = _slicedToArray(_arr15[_i49], 2),
         src = _arr15$_i[0],
         dst = _arr15$_i[1];
       var a = $(src),
@@ -9040,7 +9130,7 @@ function init() {
         updSweepHint();
       });
     };
-    for (var _i47 = 0, _arr15 = [[pair[0], pair[1]], [pair[1], pair[0]]]; _i47 < _arr15.length; _i47++) {
+    for (var _i49 = 0, _arr15 = [[pair[0], pair[1]], [pair[1], pair[0]]]; _i49 < _arr15.length; _i49++) {
       if (_loop10()) continue;
     }
   });
@@ -9819,21 +9909,21 @@ function fromCode() {
   $("#gMake").click();
 }
 function importFiles(files) {
-  var ok, bad, list, _iterator46, _step46, f, txt, base, p, raw, pts, ch, _raw, _pts, _ch, q, _t16, _t17;
+  var ok, bad, list, _iterator47, _step47, f, txt, base, p, raw, pts, ch, _raw, _pts, _ch, q, _t16, _t17;
   return _regeneratorAsync(function (_context1) {
     while (1) switch (_context1.p = _context1.n) {
       case 0:
         ok = 0, bad = 0;
         list = Array.from(files).filter(f => /\.(dat|txt|csv|dxf|step|stp)$/i.test(f.name));
-        _iterator46 = _createForOfIteratorHelper(list);
+        _iterator47 = _createForOfIteratorHelper(list);
         _context1.p = 1;
-        _iterator46.s();
+        _iterator47.s();
       case 2:
-        if ((_step46 = _iterator46.n()).done) {
+        if ((_step47 = _iterator47.n()).done) {
           _context1.n = 7;
           break;
         }
-        f = _step46.value;
+        f = _step47.value;
         _context1.p = 3;
         _context1.n = 4;
         return _awaitAsyncGenerator(_blobText(f));
@@ -9891,10 +9981,10 @@ function importFiles(files) {
       case 8:
         _context1.p = 8;
         _t17 = _context1.v;
-        _iterator46.e(_t17);
+        _iterator47.e(_t17);
       case 9:
         _context1.p = 9;
-        _iterator46.f();
+        _iterator47.f();
         return _context1.f(9);
       case 10:
         renderProfileList();

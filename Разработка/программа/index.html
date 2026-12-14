@@ -3023,16 +3023,20 @@ function polyLength(pts){
    (в файле один КЦВ, другой по часовой). Если обе башни пустить «по длине
    контура», они поедут в противоположных направлениях: одна по обводу, вторая
    уже по отверстию — проволока растягивается, синхронизации нет.
-   Поэтому контур приводится к одному направлению (КЦВ), находится прорезь
-   «обвод → отверстие» и обход делится на две фазы одинакового смысла у обеих
-   башен:
-     • отверстие (от входа через прорезь и обратно к ней),
-     • остаток обвода до входа.
-   Отверстие — та из двух цепочек между концами прорези, у которой меньше
-   площадь: обвод всегда крупнее в разы, поэтому выбор устойчив.
-   Начало контура ставится в точку входа в отверстие, чтобы старт реза у обеих
-   башен был одинаковым. Дальше обе башни идут по фазам с одинаковым числом
-   точек, поэтому в прорезь и в отверстие они входят на одном кадре. */
+   Поэтому контур приводится к одному направлению (КЦВ), находится прорезь и
+   обход делится на фазы одинакового смысла у обеих башен. Губы прорези — четыре
+   точки: две там, где прорезь выходит на обвод, две там, где подходит к вырезу.
+   Между ними четыре фазы:
+     • стенка прорези (от обвода внутрь),
+     • вырез,
+     • стенка прорези (из выреза наружу),
+     • остаток обвода.
+   Губа на обводе — та из двух цепочек между концами прорези, у которой больше
+   площадь (вырез всегда меньше обвода), поэтому выбор устойчив. Если вторая
+   пара губ не находится, обход делится на две фазы: вырез с прорезью и обвод.
+   Начало контура ставится в губу, где прорезь выходит на обвод, чтобы старт
+   реза у обеих башен был одинаковым. Дальше обе башни идут по фазам с одинаковым
+   числом точек, поэтому в паз и в вырез они входят и выходят на одном кадре. */
 function cadPlan(prof){
   let p = ((prof && prof.pts) || []).filter(q => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1]));
   const cl = [];
@@ -3070,10 +3074,19 @@ function cadPlan(prof){
     entry = arc[mi];
   }
 
-  // прорезь: две несоседние точки ближе всех, но обе части контура заметные —
-  // иначе это не прорезь, а тонкая кромка. Заодно зазор должен быть в разы
-  // меньше габарита: иначе «ближайшей парой» окажутся две точки плоского торца.
-  const tot = Math.abs(signedArea(p0));
+  // Прорезь — это зазор в материале: две несоседние точки ближе всех, обе части
+  // контура заметные, а середина отрезка между ними лежит в пустоте. У тонкой
+  // кромки (конец профиля) такая середина остаётся внутри материала, поэтому
+  // ложных срабатываний нет и жёсткого порога по габариту не нужно: прорезь
+  // распознаётся и на крупной детали, где зазор шире 2% диагонали.
+  const sgn = signedArea(p0);
+  const tot = Math.abs(sgn);
+  const wideAt = (a, i, j) => {                 // обе части контура заметные
+    const s = signedArea(a.slice(i, j + 1));
+    return Math.abs(s) >= tot * 0.03 && Math.abs(sgn - s) >= tot * 0.03;
+  };
+  const voidAt = (a, i, j) => !pointInPoly(     // между точками пустота
+      [(a[i][0]+a[j][0])/2, (a[i][1]+a[j][1])/2], a);
   let dgX0 = Infinity, dgX1 = -Infinity, dgY0 = Infinity, dgY1 = -Infinity;
   for(const q of p0){
     if(q[0] < dgX0) dgX0 = q[0];
@@ -3082,37 +3095,64 @@ function cadPlan(prof){
     if(q[1] > dgY1) dgY1 = q[1];
   }
   const dg = Math.hypot(dgX1 - dgX0, dgY1 - dgY0) || 1;
-  let na = -1, nb = -1, nd = Infinity;
+  const gapMax = dg * 0.12;                     // шире — уже не прорезь
+  const gaps = [];
   for(let i = 0; i < n; i++){
     for(let j = i + 3; j < n; j++){
       if(n - 1 - (j - i) < 3) continue;
       const d = Math.hypot(p0[i][0]-p0[j][0], p0[i][1]-p0[j][1]);
-      if(d > dg * 0.02 || d >= nd) continue;        // прорезь всегда узкая
-      const a1 = Math.abs(signedArea(p0.slice(i, j+1)));
-      const a2 = Math.abs(tot - a1);
-      if(a1 < tot*0.03 || a2 < tot*0.03) continue;
-      nd = d; na = i; nb = j;
+      if(d > gapMax) continue;
+      if(!wideAt(p0, i, j) || !voidAt(p0, i, j)) continue;
+      const s = signedArea(p0.slice(i, j + 1));
+      gaps.push({ i, j, d, own: Math.min(Math.abs(s), Math.abs(sgn - s)) });
     }
   }
-  if(na < 0) return { pts:p0, seg, arc, per, entry, legs:null };
+  if(!gaps.length) return { pts:p0, seg, arc, per, entry, legs:null };
+  gaps.sort((a, b) => a.d - b.d);
 
-  // Что из двух цепочек — отверстие, а что обвод: отверстие всегда меньше
+  // Губа на обводе: у самой узкой щели «своя» часть контура больше, чем у губы
+  // у выреза (там она — только вырез), поэтому среди почти одинаковых по зазору
+  // берём ту, у которой эта часть крупнее — от порядка обхода в файле это
+  // не зависит.
+  const nd = gaps[0].d;
+  let mouth = gaps[0];
+  for(const g of gaps){
+    if(g.d > nd * 1.02) break;
+    if(g.own > mouth.own) mouth = g;
+  }
+  const na = mouth.i, nb = mouth.j;
+
+  // Что из двух цепочек — вырез, а что обвод: вырез всегда меньше
   // по площади. Обвод крупнее в разы, поэтому сравнение устойчиво.
   let ha = na, hb = nb;
   const aFwd = Math.abs(signedArea(p0.slice(na, nb + 1)));
   const aBack = Math.abs(signedArea(p0.slice(nb).concat(p0.slice(0, na + 1))));
   if(aBack < aFwd){ ha = nb; hb = na; }
 
-  // Поворот: индекс 0 — точка входа в отверстие (она же старт реза).
+  // Поворот: индекс 0 — губа, где прорезь выходит на обвод (она же старт реза).
   const q0 = p0.slice(ha).concat(p0.slice(0, ha));
   const k0 = (hb - ha + n) % n;
-  return cadPlanTail(q0, k0);
+
+  // Вторая пара губ — там, где прорезь подходит к вырезу. Малую цепочку делим
+  // ещё раз: стенка прорези, вырез, стенка прорези, обвод. Фазы идут с одинаковым
+  // числом точек у обеих башен, поэтому в паз проволока входит и из выреза
+  // выходит на одном кадре и у корня, и у конца.
+  let ia = -1, ib = -1, id = Infinity;
+  for(let i = 1; i <= k0 - 5; i++){
+    for(let j = i + 3; j <= k0 - 2; j++){
+      const d = Math.hypot(q0[i][0]-q0[j][0], q0[i][1]-q0[j][1]);
+      if(d >= id || d > gapMax) continue;
+      if(!wideAt(q0, i, j) || !voidAt(q0, i, j)) continue;
+      id = d; ia = i; ib = j;
+    }
+  }
+  return cadPlanTail(q0, ia >= 0 ? [ia, ib, k0] : [k0]);
 }
 
-/* Хвост плана: у повёрнутого контура свой периметр, участки — «отверстие»,
-   «остаток обвода». Две фазы у обеих башен, поэтому прорезь и отверстие
-   проходятся на одних кадрах. */
-function cadPlanTail(q0, k0){
+/* Хвост плана: у повёрнутого контура свой периметр, обход режется на фазы по
+   индексам губ. Фаз одинаковое число у обеих башен, поэтому прорезь, вырез и
+   выход из него проходятся на одних кадрах. */
+function cadPlanTail(q0, ks){
   const n = q0.length, seg = [], arc = [0];
   let per = 0;
   for(let i = 0; i < n; i++){
@@ -3121,27 +3161,43 @@ function cadPlanTail(q0, k0){
     seg.push(l); per += l; arc.push(per);
   }
   if(!(per > 1e-9)) return null;
-  const holeLen = clamp(arc[k0], 0, per);
-  return { pts:q0, seg, arc, per, entry:0, holeAt:k0,
-           legs:[holeLen, Math.max(0, per - holeLen)] };
+  const cuts = (ks || []).map(k => clamp(k | 0, 1, n - 1)).sort((a, b) => a - b);
+  const legs = [];
+  let prev = 0;
+  for(const k of cuts){
+    if(k <= prev) continue;
+    legs.push(clamp(arc[k] - arc[prev], 0, per));
+    prev = k;
+  }
+  legs.push(Math.max(0, per - arc[prev]));
+  return { pts:q0, seg, arc, per, entry:0, legs };
 }
 
-/* Сколько точек реза отдать каждому из двух участков (отверстие → остаток
-   обвода): одно и то же число у корня и конца, чтобы прорезь, отверстие и
-   выход из него резались на одних кадрах. */
+/* Сколько точек реза отдать каждой фазе: одно и то же число у корня и конца,
+   чтобы прорезь, вырез, выход из него и обвод резались на одних кадрах.
+   Раскладка общая только когда у обеих башен одинаковая разметка контура —
+   иначе синхронизировать нечего, и обе идут равномерно по длине. */
 function cadShare(p1, p2, N){
+  if(!p1 || !p2 || !p1.legs || !p2.legs) return null;
+  const K = p1.legs.length;
+  if(K < 2 || K !== p2.legs.length) return null;
   N = Math.max(4, N | 0);
-  const L = [0, 0];
-  for(const pl of [p1, p2]){
-    if(!pl || !pl.legs) continue;
-    for(let k = 0; k < 2; k++) L[k] += pl.legs[k] / pl.per;
-  }
-  const sum = L[0] + L[1];
+  const L = new Array(K).fill(0);
+  for(const pl of [p1, p2])
+    for(let k = 0; k < K; k++) L[k] += pl.legs[k] / pl.per;
+  const sum = L.reduce((a, b) => a + b, 0);
   if(!(sum > 0)) return null;
   const nmax = N - 1;                               // замыкающий шаг входа отдельным кадром
-  let a = Math.max(6, Math.round(nmax * L[0] / sum));
-  if(a > nmax - 6) a = Math.max(6, nmax - 6);
-  return [a, Math.max(6, nmax - a)];
+  const min = 6;                                    // на каждую фазу — минимум станций
+  if(nmax < K * min) return null;
+  const rest = nmax - K * min;
+  const parts = L.map(v => rest * v / sum);
+  const out = parts.map(v => min + Math.floor(v));
+  const order = parts.map((v, k) => ({ k, f: v - Math.floor(v) }))
+                     .sort((a, b) => b.f - a.f);
+  let left = nmax - out.reduce((a, b) => a + b, 0);
+  for(let i = 0; left > 0; i = (i + 1) % K){ out[order[i].k]++; left--; }
+  return out;
 }
 
 /* Смещение открытой цепочки на r. dir = +1 — наружу от её площади (в отход для
@@ -3194,8 +3250,9 @@ function offsetCadPath(pts, holeEnd, r){
 
 /* То же, что buildEnd, но контур берётся из CAD целиком: обвод со всеми
    внутренними контурами и прорезями. Точки ставятся по длине контура, а если
-   передан план (cadPlan) и раскладка (cadShare) — участки «обвод / отверстие /
-   остаток» проходятся в том же порядке и с тем же числом точек у обеих башен. */
+   передан план (cadPlan) и раскладка (cadShare) — фазы (стенка прорези, вырез,
+   стенка прорези, обвод) проходятся в том же порядке и с тем же числом точек
+   у обеих башен. */
 function buildEndCad(cfg, prof, N, plan, share){
   const pl = plan || cadPlan(prof);
   if(!pl) return null;
@@ -3215,9 +3272,9 @@ function buildEndCad(cfg, prof, N, plan, share){
 
   const out = [];
   if(share && pl.legs){
-    // Две фазы: отверстие (от входа через прорезь) и остаток обвода.
-    // Внутри фазы точки стоят равномерно, число точек общее для обеих башен,
-    // поэтому прорезь, отверстие и выход из него совпадают по кадрам.
+    // Фазы (сколько их ни будет): внутри каждой точки стоят равномерно, а число
+    // точек общее для обеих башен, поэтому прорезь, вырез и выход из него
+    // совпадают по кадрам у корня и у конца.
     let t0 = pl.entry;
     for(let k = 0; k < pl.legs.length; k++){
       const cnt = Math.max(1, share[k] | 0), len = pl.legs[k];
@@ -3233,8 +3290,13 @@ function buildEndCad(cfg, prof, N, plan, share){
   if(kf > 0){
     // Прорезь есть — обвод и вырез смещаются каждый в свою сторону (см. offsetCadPath).
     // Без прорези (share не задан) контур один, работает общий offsetPoly.
+    // holeEnd — индекс первой точки обвода: все фазы до неё (стенки прорези и
+    // сам вырез) уходят в отход внутрь, обвод наружу.
+    const holeEnd = share
+      ? share.slice(0, share.length - 1).reduce((a, b) => a + (b | 0), 0)
+      : 0;
     c = (share && pl.legs)
-      ? offsetCadPath(c, Math.max(1, Math.min(c.length - 3, share[0] | 0)), kf/2)
+      ? offsetCadPath(c, Math.max(1, Math.min(c.length - 3, holeEnd)), kf/2)
       : offsetPoly(c, kf/2);
   }
   return { pts:c, plan:pl };
