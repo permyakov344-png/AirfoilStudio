@@ -143,6 +143,7 @@ table.pts tr:hover td{background:#151d29}
     <button data-tab="cut">Пенорезка</button>
     <button data-tab="cutdxf">Пенорезка DXF</button>
     <button data-tab="machine">Станок</button>
+    <button data-tab="aero">Продувка</button>
     <button data-tab="help">Справка</button>
   </nav>
 </header>
@@ -686,6 +687,107 @@ table.pts tr:hover td{background:#151d29}
         <p><b>База.</b> Расстояние между башнями (100…1500 мм) и длина заготовки — независимые величины:
         башни можно ставить шире блока, но блок обязан влезать между ними.</p>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ ПРОДУВКА ============================ -->
+<section class="tab" id="tab-aero">
+  <div class="cols">
+    <div class="panel" style="width:320px;overflow:auto">
+      <div class="hd">Продувка <span class="pill">2D · LBM</span></div>
+      <div class="hint">Поток слева направо вокруг тела: поле, линии тока, след, сопротивление.
+        Считает решатель lattice-Boltzmann прямо в браузере. Плоское сечение, оценка — не 3D-CFD.</div>
+      <div class="sep"></div>
+
+      <div class="grid2">
+        <label class="fld"><b>Тело</b>
+          <select id="aeroBody">
+            <option value="ell">Эллипс</option>
+            <option value="foil">Профиль</option>
+            <option value="plate">Плита</option>
+          </select>
+        </label>
+        <label class="fld"><b>Рейнольдс</b>
+          <select id="aeroRe">
+            <option value="50">50</option>
+            <option value="100">100</option>
+            <option value="200" selected>200</option>
+            <option value="400">400</option>
+          </select>
+        </label>
+      </div>
+
+      <label class="fld"><b>Профиль</b><select id="aeroProf"></select></label>
+
+      <label class="fld"><b>Угол к потоку <span id="aeroAV">0°</span></b>
+        <input type="range" id="aeroA" min="-40" max="90" step="5" value="0">
+      </label>
+      <div class="hint" style="font-size:11px" id="aeroAhint">Эллипс: 0° — носом, 90° — поперёк. Профиль и плита — угол атаки.</div>
+
+      <div class="row">
+        <label class="fld grow1"><b>Сетка</b>
+          <select id="aeroGrid">
+            <option value="s">мелкая 176×112</option>
+            <option value="m" selected>средняя 264×168</option>
+            <option value="l">крупная 352×224</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="row">
+        <label class="fld grow1"><b>Скорость потока</b>
+          <select id="aeroSpeed">
+            <option value="10" selected>медленно — видно ход</option>
+            <option value="40">нормально</option>
+            <option value="160">быстро</option>
+            <option value="0">максимум</option>
+          </select>
+        </label>
+      </div>
+      <div class="hint" style="font-size:11px">Сколько шагов решателя за кадр: меньше — поток
+        плывёт медленнее и его видно, больше — расчёт быстрее.</div>
+
+      <div class="sep"></div>
+      <div class="row">
+        <button class="pri grow1" id="aeroRun">Пуск</button>
+        <button class="gh" id="aeroReset">Сброс</button>
+      </div>
+
+      <div class="sep"></div>
+      <div class="hd">Картина</div>
+      <div class="row" id="aeroModes">
+        <button class="pri" data-am="speed">Скорость</button>
+        <button class="gh" data-am="press">Давление</button>
+        <button class="gh" data-am="vort">Вихри</button>
+        <button class="gh" data-am="3d">3D</button>
+      </div>
+      <div class="hint" style="font-size:11px" id="aero3dHint" hidden>3D — тело вырастает
+        из сечения: эллипс становится телом вращения, профиль и плита — плитой на размах.
+        Поток остался плоским: это картинка сечения, а не 3D-расчёт. Крути мышкой.</div>
+      <div class="row">
+        <label class="dim" style="font-size:11px"><input type="checkbox" id="aeroLines" checked> линии тока</label>
+        <label class="dim" style="font-size:11px"><input type="checkbox" id="aeroShade" checked> тело</label>
+      </div>
+
+      <div class="sep"></div>
+      <div class="hd">Числа</div>
+      <div class="hint" id="aeroNums" style="font-family:Consolas,monospace">—</div>
+      <div class="hint">Cd и Cl — оценка по методу моментум-обмена: считается плоское сечение в канале
+        с гладкими стенками, отсчёт по характерному размеру тела (хорда, длина, диаметр).
+        Годится, чтобы сравнить положения тела; цифр для тела в пространстве это не даёт.
+        Cd профиля завышен — малый радиус входной кромки на сетке не разрешается.</div>
+
+      <div class="sep"></div>
+      <div class="hd">Cd, Cl по углу</div>
+      <div class="cvWrap" style="flex:0 0 120px;min-height:120px"><canvas id="aeroChart"></canvas></div>
+      <div class="hint" style="font-size:11px">Точки ложатся сами, когда расчёт останавливаешь.</div>
+    </div>
+
+    <div class="panel grow">
+      <div class="hd">Поле потока <span class="pill" id="aeroStat">нет расчёта</span></div>
+      <div class="cvWrap"><canvas id="aeroCanvas"></canvas></div>
+      <div class="hint" style="font-size:11px">Цвет — величина скорости (или давление, вихри). Справа от тела — след.</div>
     </div>
   </div>
 </section>
@@ -7782,6 +7884,753 @@ window.fileBaseLateLoad = function(){
   }catch(e){ console.warn("файл-база, поздний добор:", e && e.message); }
   setBaseInfo();
 };
+
+/* ==================== 7-я вкладка: ПРОДУВКА ====================
+   Плоский расчёт обтекания тела методом решётки-Больцмана (D2Q9, BGK).
+   Полумодельный отскок на поверхности тела, зеркальный срез сверху/снизу,
+   равномерный вход, нулевой градиент на выходе. Считаем прямо в браузере,
+   без библиотек и без сборки. Своя вкладка, свой цикл, свои холсты —
+   существующий код не трогаем. */
+
+const AERO_W  = [4/9,1/9,1/9,1/9,1/9,1/36,1/36,1/36,1/36];
+const AERO_EX = [0,1,0,-1,0,1,-1,-1,1];
+const AERO_EY = [0,0,1,0,-1,1,1,-1,-1];
+const AERO_OP = [0,3,4,1,2,7,8,5,6];   // обратное направление
+const AERO_SP = [0,1,4,3,2,8,7,6,5];   // зеркальное отражение по вертикали
+const AERO_GRID = { s:[176,112], m:[264,168], l:[352,224] };
+
+const AERO = { s:null, run:false, raf:0, mode:"speed", curve:[], prof:0,
+               off:null, octx:null, img:null, linesT:0,
+               yaw:0.62, pitch:-0.40, drag:null, mesh:null, meshKey:"" };
+
+/* ---------- геометрия тела: контур + масштаб (клеток на единицу контура) ---------- */
+function aeroGeom(kind, nx, ny){
+  const cy = Math.round(ny/2), cx = Math.round(nx*0.30);
+  let poly, scale, ref;
+  if(kind === "ell"){
+    // тело вращения в сечении: длина в 2 раза больше высоты
+    const L = 0.24*ny, H = L/2;
+    poly = [];
+    for(let i=0;i<72;i++){
+      const t = i/72*2*Math.PI;
+      poly.push([L/2*Math.cos(t), H/2*Math.sin(t)]);
+    }
+    scale = 1; ref = L;
+  } else if(kind === "plate"){
+    const L = 0.30*ny, th = Math.max(1.5, 0.02*L);
+    poly = [[-L/2,-th],[L/2,-th],[L/2,th],[-L/2,th]];
+    scale = 1; ref = L;
+  } else {
+    const p = S.profiles[AERO.prof] || S.profiles[0];
+    const pts = (p && p.pts && p.pts.length > 3) ? p.pts : [[0,0],[1,.06],[1,-.06]];
+    poly = pts.map(q => [q[0]-0.25, q[1]]);   // начало координат — четверть хорды
+    scale = 0.38*ny; ref = scale;
+  }
+  return { poly, scale, cx, cy, ref };
+}
+
+function aeroInPoly(px, py, poly, bb){
+  if(px < bb[0] || px > bb[2] || py < bb[1] || py > bb[3]) return false;
+  let c = false;
+  for(let i=0, j=poly.length-1; i<poly.length; j=i++){
+    const xi=poly[i][0], yi=poly[i][1], xj=poly[j][0], yj=poly[j][1];
+    if((yi > py) !== (yj > py) && px < (xj-xi)*(py-yi)/(yj-yi)+xi) c = !c;
+  }
+  return c;
+}
+
+/* Растеризация контура в клетки сетки. rot = -ang: положительный угол — кромка вверх.
+   Контур хранится с Y вверх, а строка сетки 0 — сверху экрана, поэтому dy считается
+   от центра вверх: иначе тело рисуется зеркально. */
+function aeroRaster(nx, ny, kind, ang){
+  const g = aeroGeom(kind, nx, ny);
+  const rot = -ang;
+  const ca = Math.cos(rot), sa = Math.sin(rot);
+  let x0=1e9, y0=1e9, x1=-1e9, y1=-1e9;
+  for(let i=0;i<g.poly.length;i++){
+    const p = g.poly[i];
+    if(p[0]<x0)x0=p[0]; if(p[0]>x1)x1=p[0];
+    if(p[1]<y0)y0=p[1]; if(p[1]>y1)y1=p[1];
+  }
+  const R = Math.max(x1-x0, y1-y0) * 1.02;
+  const bb = [x0,y0,x1,y1];
+  const solid = new Uint8Array(nx*ny);
+  let ymin=ny, ymax=-1;
+  for(let y=0;y<ny;y++){
+    const dy = g.cy - (y+0.5);
+    for(let x=0;x<nx;x++){
+      const dx = x+0.5-g.cx;
+      if(Math.sqrt(dx*dx+dy*dy)/g.scale > R) continue;   // грубый отсев
+      const lx = ( dx*ca + dy*sa)/g.scale;
+      const ly = (-dx*sa + dy*ca)/g.scale;
+      if(aeroInPoly(lx, ly, g.poly, bb)){
+        solid[y*nx+x] = 1;
+        if(y<ymin) ymin=y; if(y>ymax) ymax=y;
+      }
+    }
+  }
+  const Af = (ymax>=ymin) ? (ymax-ymin+1) : 1;   // фронтальная высота, клеток
+  return { solid, geom:g, rot, Af, ref:g.ref };
+}
+
+/* ---------- решатель ---------- */
+function aeroBuild(){
+  const dims = AERO_GRID[$("#aeroGrid").value] || AERO_GRID.m;
+  const nx = dims[0], ny = dims[1];
+  const kind = $("#aeroBody").value;
+  const ang = (+$("#aeroA").value) * Math.PI/180;
+  const ra = aeroRaster(nx, ny, kind, ang);
+  const U = 0.1, Re = +$("#aeroRe").value;
+  const nu = U * ra.ref / Re;
+  const tau = 0.5 + 3*nu;
+  const N = nx*ny;
+  const f = new Float32Array(N*9), fn = new Float32Array(N*9);
+  const usq = 1.5*U*U;
+  for(let i=0;i<N;i++){
+    if(ra.solid[i]) continue;
+    const b = i*9;
+    for(let k=0;k<9;k++){
+      const cu = 3*AERO_EX[k]*U;
+      f[b+k] = AERO_W[k]*(1+cu+0.5*cu*cu-usq);
+    }
+  }
+  AERO.s = { nx, ny, U, Re, nu, tau, omega:1/tau, solid:ra.solid, geom:ra.geom,
+             rot:ra.rot, Af:ra.Af, ref:ra.ref, f, fn,
+             rho:new Float32Array(N), ux:new Float32Array(N), uy:new Float32Array(N),
+             t:0, cd:0, cl:0 };
+  AERO.linesT = -1;
+}
+
+/* Один шаг решателя: столкновение + перенос + границы. Возвращает число шагов.
+   Сила на тело — метод моментум-обмена: каждая столкнувшаяся с твёрдым телом
+   частица отражается и передаёт ему 2·c·f. */
+function aeroStep(n){
+  const S = AERO.s;
+  if(!S) return 0;
+  const nx=S.nx, ny=S.ny, U=S.U, om=S.omega;
+  const solid=S.solid, rho=S.rho, ux=S.ux, uy=S.uy;
+  const EX=AERO_EX, EY=AERO_EY, W=AERO_W, OP=AERO_OP, SP=AERO_SP;
+  const usq = 1.5*U*U;
+  let fx=0, fy=0;
+  for(let s=0;s<n;s++){
+    const f = S.f, fn = S.fn;
+    fn.fill(0);
+    for(let y=0;y<ny;y++){
+      const row = y*nx;
+      for(let x=0;x<nx;x++){
+        const idx = row+x;
+        if(solid[idx]) continue;
+        const b = idx*9;
+        let r=0, mx=0, my=0;
+        for(let k=0;k<9;k++){ const v=f[b+k]; r+=v; mx+=v*EX[k]; my+=v*EY[k]; }
+        if(r < 1e-9) r = 1;
+        const u = mx/r, v = my/r;
+        rho[idx]=r; ux[idx]=u; uy[idx]=v;
+        const q = 1.5*(u*u+v*v);
+        for(let k=0;k<9;k++){
+          const cu = 3*(EX[k]*u + EY[k]*v);
+          const feq = W[k]*r*(1+cu+0.5*cu*cu-q);
+          const fk = f[b+k] + (feq - f[b+k])*om;
+          if(k === 0){ fn[b] += fk; continue; }
+          let tx = x + EX[k], ty = y + EY[k], kk = k;
+          if(ty < 0 || ty >= ny){ ty = y; kk = SP[k]; }   // зеркальный срез
+          if(tx < 0 || tx >= nx) continue;               // вход/ выход зададим ниже
+          const tidx = ty*nx + tx;
+          if(solid[tidx]){
+            fn[b + OP[k]] += fk;                         // отскок от тела
+            fx += 2*fk*EX[k];
+            fy += 2*fk*EY[k];
+          } else {
+            fn[tidx*9 + kk] += fk;
+          }
+        }
+      }
+    }
+    // вход: равномерный поток, плотность 1
+    for(let y=0;y<ny;y++){
+      const b = y*nx*9;
+      for(let k=0;k<9;k++){
+        const cu = 3*EX[k]*U;
+        fn[b+k] = W[k]*(1+cu+0.5*cu*cu-usq);
+      }
+    }
+    // выход: нулевой градиент по всем направлениям
+    for(let y=0;y<ny;y++){
+      const a = (y*nx+nx-1)*9, c2 = (y*nx+nx-2)*9;
+      for(let k=0;k<9;k++) fn[a+k] = fn[c2+k];
+    }
+    S.f = fn; S.fn = f;
+  }
+  S.t += n;
+  // Отсчёт одинаковый для Cd и Cl — характерный размер тела: хорда профиля,
+  // длина эллипса или плиты, диаметр круга. Фронтальная площадка у тела меняется
+  // с углом, поэтому по ней считать нельзя — «носом / поперёк» не сравнить.
+  const q = 0.5*U*U*S.ref;
+  // fy набирается по EY решателя, а строка сетки растёт вниз — значит, «вверх»
+  // это отрицательное fy, и знак Cl надо перевернуть.
+  const rawCd = fx/(n*q), rawCl = -fy/(n*q);
+  // Сглаживание привязано к числу шагов, а не к числу вызовов: иначе при
+  // разных кусках шага цифры «плывут» и никогда не сходятся.
+  const w = Math.min(1, n/800);
+  if(S.t === n){ S.cd = rawCd; S.cl = rawCl; }
+  else { S.cd += (rawCd - S.cd)*w; S.cl += (rawCl - S.cl)*w; }
+  return n;
+}
+
+/* ---------- отрисовка ---------- */
+function aeroRamp(t){
+  t = t<0?0:(t>1?1:t);
+  const st = [[0,8,20,54],[.25,0,84,168],[.5,0,186,196],[.72,116,214,96],[.88,246,214,70],[1,255,116,40]];
+  for(let i=1;i<st.length;i++){
+    if(t <= st[i][0]){
+      const a = st[i-1], b = st[i], u = (t-a[0])/(b[0]-a[0]);
+      return [ a[1]+(b[1]-a[1])*u, a[2]+(b[2]-a[2])*u, a[3]+(b[3]-a[3])*u ];
+    }
+  }
+  return [255,116,40];
+}
+function aeroDiv(t){
+  t = t<-1?-1:(t>1?1:t);
+  const a = Math.abs(t);
+  if(t >= 0) return [ 40+215*a, 40+44*a, 58+22*a ];   // плюс — красный
+  return [ 40+22*a, 40+112*a, 58+190*a ];             // минус — синий
+}
+
+function aeroSample(S, x, y, comp){
+  const nx=S.nx, ny=S.ny;
+  if(x<0 || y<0 || x>=nx-1 || y>=ny-1) return 0;
+  const x0 = x|0, y0 = y|0;
+  if(S.solid[y0*nx+x0]) return 0;
+  const fx = x-x0, fy = y-y0;
+  const a = comp ? S.uy : S.ux;
+  const i00 = y0*nx+x0, i10 = i00+1, i01 = i00+nx, i11 = i01+1;
+  return (a[i00]*(1-fx)+a[i10]*fx)*(1-fy) + (a[i01]*(1-fx)+a[i11]*fx)*fy;
+}
+
+/* Карта клетка → экран для текущего холста */
+function aeroMapView(S, w, h){
+  const aspect = S.ny/S.nx;
+  let dw = w, dh = w*aspect;
+  if(dh > h){ dh = h; dw = h/aspect; }
+  return { ox:(w-dw)/2, oy:(h-dh)/2, dw, dh, nx:S.nx, ny:S.ny };
+}
+function aeroToScreen(map, x, y){
+  return [ map.ox + (x+0.5)*map.dw/map.nx, map.oy + (y+0.5)*map.dh/map.ny ];
+}
+
+function aeroRender(){
+  const cv = $("#aeroCanvas");
+  const r = setupCanvas(cv);
+  if(!r) return;
+  const { ctx, w, h } = r;
+  ctx.fillStyle = "#0d1219";
+  ctx.fillRect(0,0,w,h);
+  const S = AERO.s;
+  if(!S){
+    ctx.fillStyle = "#8b9bb4"; ctx.font = "13px Segoe UI,sans-serif";
+    ctx.fillText("Нажми «Пуск» — поле посчитается само", 18, 30);
+    return;
+  }
+  const nx=S.nx, ny=S.ny, solid=S.solid, ux=S.ux, uy=S.uy, rho=S.rho;
+  if(!AERO.off || AERO.off.width !== nx || AERO.off.height !== ny){
+    AERO.off = document.createElement("canvas");
+    AERO.off.width = nx; AERO.off.height = ny;
+    AERO.octx = AERO.off.getContext("2d");
+    AERO.img = AERO.octx.createImageData(nx, ny);
+  }
+  const d = AERO.img.data;
+  const mode = AERO.mode === "press" ? 1 : (AERO.mode === "vort" ? 2 : 0);
+  const invU = 1/(1.8*S.U);
+  for(let y=0;y<ny;y++){
+    for(let x=0;x<nx;x++){
+      const i = y*nx+x;
+      let c;
+      if(solid[i]){
+        c = [17,21,29];
+      } else if(mode === 0){
+        c = aeroRamp(Math.sqrt(ux[i]*ux[i]+uy[i]*uy[i])*invU);
+      } else if(mode === 1){
+        c = aeroDiv((rho[i]-1)/0.02);
+      } else {
+        const xm = x>0?i-1:i, xp = x<nx-1?i+1:i;
+        const ym = y>0?i-nx:i, yp = y<ny-1?i+nx:i;
+        c = aeroDiv(((uy[xp]-uy[xm])*0.5 - (ux[yp]-ux[ym])*0.5)/0.04);
+      }
+      const o = i*4;
+      d[o] = c[0]; d[o+1] = c[1]; d[o+2] = c[2]; d[o+3] = 255;
+    }
+  }
+  AERO.octx.putImageData(AERO.img, 0, 0);
+
+  const map = aeroMapView(S, w, h);
+  AERO.map = map;
+
+  if($("#aeroLines").checked && (S.t - AERO.linesT > 60 || !AERO.run)){
+    AERO.linesT = S.t;
+    AERO.sl = aeroStreamlines(S);
+  }
+
+  if(AERO.mode === "3d"){
+    aeroRender3d(ctx, w, h, S, map);
+  } else {
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(AERO.off, 0,0,nx,ny, map.ox, map.oy, map.dw, map.dh);
+    if($("#aeroLines").checked && AERO.sl) aeroLinesDraw(ctx, map, AERO.sl);
+    if($("#aeroShade").checked) aeroBodyDraw(ctx, map, S);
+  }
+
+  ctx.fillStyle = "#e6eefc"; ctx.font = "12px Consolas,monospace";
+  ctx.fillText("Re " + S.Re + "   шаг " + S.t, 10, 20);
+  ctx.fillStyle = "#f7b731";
+  ctx.fillText("Cd " + S.cd.toFixed(3), 10, 38);
+  ctx.fillStyle = "#4ea1ff";
+  ctx.fillText("Cl " + S.cl.toFixed(3), 90, 38);
+}
+
+function aeroLinesDraw(ctx, map, sl){
+  ctx.strokeStyle = "rgba(255,255,255,.5)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for(let i=0;i<sl.length;i++){
+    const line = sl[i];
+    for(let j=0;j<line.length;j+=2){
+      const p = aeroToScreen(map, line[j], line[j+1]);
+      if(j === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+    }
+  }
+  ctx.stroke();
+}
+
+function aeroStreamlines(S){
+  const NSEED = 24, out = [];
+  for(let i=0;i<NSEED;i++){
+    let x = 1.5, y = (i+0.5)/NSEED*S.ny;
+    const line = [];
+    for(let step=0; step<S.nx*3; step++){
+      const u = aeroSample(S, x, y, 0), v = aeroSample(S, x, y, 1);
+      const sp = Math.sqrt(u*u+v*v);
+      if(sp < 1e-7) break;
+      const dx = u/sp, dy = v/sp;
+      const um = aeroSample(S, x+dx*0.5, y+dy*0.5, 0);
+      const vm = aeroSample(S, x+dx*0.5, y+dy*0.5, 1);
+      const sm = Math.sqrt(um*um+vm*vm);
+      if(sm < 1e-7) break;
+      x += um/sm; y += vm/sm;
+      if(x<0 || y<0 || x>=S.nx-1 || y>=S.ny-1) break;
+      if(S.solid[(y|0)*S.nx+(x|0)]) break;
+      line.push(x, y);
+    }
+    if(line.length > 4) out.push(line);
+  }
+  return out;
+}
+
+function aeroBodyDraw(ctx, map, S){
+  const g = S.geom, ca = Math.cos(S.rot), sa = Math.sin(S.rot);
+  ctx.beginPath();
+  for(let i=0;i<g.poly.length;i++){
+    const p = g.poly[i];
+    const lx = p[0]*g.scale, ly = p[1]*g.scale;
+    // строка сетки растёт вниз: Y = cy - dy, иначе обводка зеркальна к растру
+    const X = g.cx + lx*ca - ly*sa, Y = g.cy - (lx*sa + ly*ca);
+    const s = aeroToScreen(map, X, Y);
+    if(i) ctx.lineTo(s[0], s[1]); else ctx.moveTo(s[0], s[1]);
+  }
+  ctx.closePath();
+  ctx.fillStyle = "rgba(226,236,250,.9)";
+  ctx.fill();
+  ctx.strokeStyle = "#0b1119"; ctx.lineWidth = 1.2; ctx.stroke();
+}
+
+/* ---------- 3D-вид: тело вырастает из сечения, поток остаётся плоским ----------
+   Мир: X — вправо вдоль потока, Y — вниз (как строка сетки), Z — из плоскости.
+   Проекция — аксонометрия (поворот вокруг Y, затем вокруг X), без перспективы:
+   плоскость потока остаётся аффинной, поэтому её рисуем обычным setTransform. */
+function aeroXf(x, y, z, cy, sy, cp, sp){
+  const X = x*cy + z*sy;
+  const Z = -x*sy + z*cy;
+  return [X, y*cp - Z*sp, y*sp + Z*cp];   // [X', Y', глубина: больше — ближе]
+}
+
+/* Тело: эллипс — телом вращения, профиль и плита — плитой на размах. */
+function aeroMesh(S){
+  const kind = $("#aeroBody").value;
+  const key = kind + "|" + AERO.prof + "|" + $("#aeroA").value + "|" + S.nx + "x" + S.ny;
+  if(AERO.mesh && AERO.meshKey === key) return AERO.mesh;
+
+  const g = S.geom, sc = g.scale;
+  const ca = Math.cos(S.rot), sa = Math.sin(S.rot);
+  const W = function(lx, ly, z){
+    return [g.cx + lx*ca - ly*sa, g.cy - (lx*sa + ly*ca), z];
+  };
+  let x0=1e9, x1=-1e9, y0=1e9, y1=-1e9;
+  for(let i=0;i<g.poly.length;i++){
+    const p = g.poly[i];
+    if(p[0]<x0)x0=p[0]; if(p[0]>x1)x1=p[0];
+    if(p[1]<y0)y0=p[1]; if(p[1]>y1)y1=p[1];
+  }
+  const ax = (x1-x0)/2*sc, ay = (y1-y0)/2*sc;
+  const mx = (x0+x1)/2*sc, my = (y0+y1)/2*sc;
+  const ctr = W(mx, my, 0);
+  const faces = [];
+
+  // нормаль по Ньюэллу, развёрнутая наружу от центра тела
+  const put = function(pts, flipZ){
+    let nx=0, ny=0, nz=0;
+    for(let i=0;i<pts.length;i++){
+      const a = pts[i], b = pts[(i+1)%pts.length];
+      nx += (a[1]-b[1])*(a[2]+b[2]);
+      ny += (a[2]-b[2])*(a[0]+b[0]);
+      nz += (a[0]-b[0])*(a[1]+b[1]);
+    }
+    let cxm=0, cym=0, czm=0;
+    for(let i=0;i<pts.length;i++){ cxm+=pts[i][0]; cym+=pts[i][1]; czm+=pts[i][2]; }
+    const m = pts.length;
+    if(flipZ !== undefined){ nz = flipZ; nx = 0; ny = 0; }
+    else if(nx*(cxm/m-ctr[0]) + ny*(cym/m-ctr[1]) + nz*(czm/m-ctr[2]) < 0){ nx=-nx; ny=-ny; nz=-nz; }
+    const L = Math.sqrt(nx*nx+ny*ny+nz*nz) || 1;
+    faces.push({ p:pts, n:[nx/L, ny/L, nz/L] });
+  };
+
+  if(kind === "ell"){
+    // тело вращения: верхняя половина сечения крутится вокруг своей оси
+    const NR = 30, NS = 26, ring = [];
+    for(let k=0;k<=NR;k++){
+      const t = k/NR*Math.PI;
+      const lx = mx - ax*Math.cos(t), ly = my + ay*Math.sin(t);
+      const row = [];
+      for(let j=0;j<NS;j++){
+        const ph = j/NS*2*Math.PI;
+        const w = W(lx, ly*Math.cos(ph), 0);
+        row.push([w[0], w[1], ly*Math.sin(ph)]);
+      }
+      ring.push(row);
+    }
+    for(let k=0;k<NR;k++){
+      for(let j=0;j<NS;j++){
+        const j2 = (j+1)%NS;
+        put([ring[k][j], ring[k+1][j], ring[k+1][j2], ring[k][j2]]);
+      }
+    }
+  } else {
+    // выдавливание сечения вдоль Z
+    const span = (x1-x0)*sc*1.5, z0 = -span/2, z1 = span/2;
+    const cap = [];
+    for(let i=0;i<g.poly.length;i++){
+      const p = g.poly[i];
+      cap.push(W(p[0]*sc, p[1]*sc, 0));
+    }
+    const capA = cap.map(function(p){ return [p[0], p[1], z0]; });
+    const capB = cap.map(function(p){ return [p[0], p[1], z1]; });
+    put(capB, 1); put(capA, -1);
+    for(let i=0;i<cap.length;i++){
+      const j = (i+1)%cap.length;
+      put([capA[i], capA[j], capB[j], capB[i]]);
+    }
+  }
+  AERO.mesh = faces; AERO.meshKey = key;
+  return faces;
+}
+
+function aeroRender3d(ctx, w, h, S){
+  const dpr = window.devicePixelRatio || 1;
+  const yaw = AERO.yaw, pitch = AERO.pitch;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const P = function(x,y,z){ return aeroXf(x,y,z, cy,sy,cp,sp); };
+  const mesh = aeroMesh(S);
+
+  // общий бокс: углы плоскости потока + точки тела
+  let bx0=1e9, by0=1e9, bx1=-1e9, by1=-1e9;
+  const add = function(x,y){ if(x<bx0)bx0=x; if(x>bx1)bx1=x; if(y<by0)by0=y; if(y>by1)by1=y; };
+  const cs = [[0,0],[S.nx,0],[0,S.ny],[S.nx,S.ny]];
+  for(let i=0;i<4;i++){ const q = P(cs[i][0], cs[i][1], 0); add(q[0], q[1]); }
+  for(let i=0;i<mesh.length;i++){
+    const p = mesh[i].p;
+    for(let j=0;j<p.length;j++){ const q = P(p[j][0], p[j][1], p[j][2]); add(q[0], q[1]); }
+  }
+  const bw = Math.max(bx1-bx0, 1e-6), bh = Math.max(by1-by0, 1e-6);
+  const k = Math.min((w-28)/bw, (h-36)/bh);
+  const ox = (w - bw*k)/2 - bx0*k, oy = (h - bh*k)/2 - by0*k;
+  const SX = function(q){ return ox + q[0]*k; };
+  const SY = function(q){ return oy + q[1]*k; };
+
+  // 1. плоскость потока — аффинным преобразованием
+  ctx.setTransform(dpr*k*cy, dpr*k*sy*sp, 0, dpr*k*cp, dpr*ox, dpr*oy);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(AERO.off, 0,0,S.nx,S.ny, 0,0, S.nx, S.ny);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+
+  // 2. линии тока той же плоскости, но уже в экранных координатах
+  if($("#aeroLines").checked && AERO.sl){
+    ctx.strokeStyle = "rgba(255,255,255,.45)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for(let i=0;i<AERO.sl.length;i++){
+      const line = AERO.sl[i];
+      for(let j=0;j<line.length;j+=2){
+        const q = P(line[j], line[j+1], 0);
+        if(j === 0) ctx.moveTo(SX(q), SY(q)); else ctx.lineTo(SX(q), SY(q));
+      }
+    }
+    ctx.stroke();
+  }
+
+  // 3. тело: отсечение задних граней, сортировка по глубине, освещение
+  if($("#aeroShade").checked){
+    const LX=-0.42, LY=-0.50, LZ=0.76;      // свет сверху-слева-спереди (Y вниз)
+    const vis = [];
+    for(let i=0;i<mesh.length;i++){
+      const f = mesh[i];
+      const n = P(f.n[0], f.n[1], f.n[2]);
+      if(n[2] <= 0.001) continue;           // задняя грань
+      let d = n[0]*LX + n[1]*LY + n[2]*LZ;
+      if(d < 0) d = 0;
+      const lam = 0.26 + 0.74*d;
+      const spc = 0.30*Math.pow(d, 12);
+      let z = 0;
+      const pts = [];
+      for(let j=0;j<f.p.length;j++){
+        const q = P(f.p[j][0], f.p[j][1], f.p[j][2]);
+        z += q[2];
+        pts.push(q);
+      }
+      vis.push({ pts:pts, z:z/f.p.length,
+                 c:[Math.min(255, Math.round((186*lam + 255*spc))),
+                    Math.min(255, Math.round((203*lam + 255*spc))),
+                    Math.min(255, Math.round((228*lam + 255*spc)))] });
+    }
+    vis.sort(function(a,b){ return a.z - b.z; });   // дальние — первыми
+    for(let i=0;i<vis.length;i++){
+      const f = vis[i];
+      ctx.beginPath();
+      for(let j=0;j<f.pts.length;j++){
+        const X = SX(f.pts[j]), Y = SY(f.pts[j]);
+        if(j) ctx.lineTo(X, Y); else ctx.moveTo(X, Y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = "rgb(" + f.c[0] + "," + f.c[1] + "," + f.c[2] + ")";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(9,14,22,.45)";
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+    }
+  }
+
+  if(!AERO.drag) AERO.yaw += 0.0035;        // медленное само-вращение
+}
+
+/* ---------- кривая Cd, Cl по углу ---------- */
+function aeroChart(){
+  const r = setupCanvas($("#aeroChart"));
+  if(!r) return;
+  const { ctx, w, h } = r;
+  ctx.fillStyle = "#0b1119"; ctx.fillRect(0,0,w,h);
+  const body = $("#aeroBody").value;
+  const pts = AERO.curve.filter(p => p.body === body).sort((a,b) => a.a - b.a);
+  const L = 30, T = 14, R = 8, B = 18;
+  ctx.strokeStyle = "#26344a"; ctx.lineWidth = 1;
+  ctx.strokeRect(L, T, w-L-R, h-T-B);
+  ctx.font = "10px Consolas,monospace";
+  if(pts.length < 1){
+    ctx.fillStyle = "#7f92ad";
+    ctx.fillText("нет точек", L+6, T+14);
+    return;
+  }
+  let vmin = 0, vmax = 1;
+  for(let i=0;i<pts.length;i++){
+    vmin = Math.min(vmin, pts[i].cd, pts[i].cl);
+    vmax = Math.max(vmax, pts[i].cd, pts[i].cl);
+  }
+  if(vmax - vmin < 1e-6) vmax = vmin + 1;
+  const X = a => L + (a+40)/130*(w-L-R);
+  const Y = v => T + (1-(v-vmin)/(vmax-vmin))*(h-T-B);
+  ctx.fillStyle = "#5d6f8a";
+  ctx.fillText(vmax.toFixed(1), 3, T+9);
+  ctx.fillText(vmin.toFixed(1), 3, h-B);
+  ctx.fillText("-40°", L-6, h-5);
+  ctx.fillText("90°", w-R-18, h-5);
+  const draw = (key, col) => {
+    ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.beginPath();
+    for(let i=0;i<pts.length;i++){
+      const x = X(pts[i].a), y = Y(pts[i][key]);
+      if(i) ctx.lineTo(x,y); else ctx.moveTo(x,y);
+    }
+    ctx.stroke();
+    ctx.fillStyle = col;
+    for(let i=0;i<pts.length;i++) ctx.fillRect(X(pts[i].a)-2, Y(pts[i][key])-2, 4, 4);
+  };
+  draw("cd", "#f7b731");
+  draw("cl", "#4ea1ff");
+  ctx.fillStyle = "#f7b731"; ctx.fillText("Cd", w-46, T+11);
+  ctx.fillStyle = "#4ea1ff"; ctx.fillText("Cl", w-24, T+11);
+}
+
+/* ---------- состояние и управление ---------- */
+function aeroStat(){
+  const S = AERO.s;
+  const st = $("#aeroStat"), nm = $("#aeroNums");
+  if(!S){ st.textContent = "нет расчёта"; nm.textContent = "—"; return; }
+  st.textContent = (AERO.run ? "шаг " : "остановлено, шаг ") + S.t;
+  nm.innerHTML = "Cd " + S.cd.toFixed(3) + "   Cl " + S.cl.toFixed(3) +
+    "<br>Re " + S.Re + "   сетка " + S.nx + "×" + S.ny +
+    "<br>тело " + Math.round(S.ref) + " кл. по длине, фронт. " + S.Af + " кл." +
+    "<br>τ " + S.tau.toFixed(3);
+}
+
+function aeroRecord(){
+  const S = AERO.s;
+  if(!S || S.t < 400) return;
+  const a = +$("#aeroA").value, body = $("#aeroBody").value;
+  AERO.curve = AERO.curve.filter(p => !(p.body === body && p.a === a));
+  AERO.curve.push({ body, a, cd:S.cd, cl:S.cl });
+  if(AERO.curve.length > 80) AERO.curve.shift();
+  aeroChart();
+}
+
+function aeroStop(){
+  if(!AERO.run) return;
+  AERO.run = false;
+  if(AERO.raf) cancelAnimationFrame(AERO.raf);
+  AERO.raf = 0;
+  $("#aeroRun").textContent = "Пуск";
+  aeroRecord();
+  aeroStat();
+}
+
+function aeroStart(){
+  if(!AERO.s) aeroBuild();
+  AERO.run = true;
+  $("#aeroRun").textContent = "Стоп";
+  aeroStat();
+  AERO.raf = requestAnimationFrame(aeroLoop);
+}
+
+function aeroLoop(){
+  if(!AERO.run) return;
+  if(!$("#tab-aero").classList.contains("act")){ aeroStop(); return; }
+  const now = () => (window.performance && performance.now) ? performance.now() : Date.now();
+  const el = $("#aeroSpeed");
+  const sp = el ? +el.value : 0;
+  const t0 = now();
+  let steps = 0;
+  for(;;){
+    const batch = (sp > 0) ? Math.min(sp, 40) : 20;
+    aeroStep(batch);
+    steps += batch;
+    if(sp > 0){
+      if(steps >= sp) break;            // ровно свой темп — поток видно
+      if(now() - t0 > 60) break;        // и кадр не подвешиваем
+    } else {
+      if(now() - t0 > 34 || steps >= 4000) break;
+    }
+  }
+  aeroRender();
+  aeroStat();
+  AERO.raf = requestAnimationFrame(aeroLoop);
+}
+
+function aeroRebuild(){
+  aeroStop();
+  aeroBuild();
+  AERO.sl = null;
+  aeroRender();
+  aeroStat();
+}
+
+function aeroFillProf(){
+  const sel = $("#aeroProf");
+  if(!sel) return;
+  const keep = AERO.prof;
+  sel.innerHTML = "";
+  for(let i=0;i<S.profiles.length;i++){
+    const o = document.createElement("option");
+    o.value = i; o.textContent = S.profiles[i].name;
+    sel.appendChild(o);
+  }
+  AERO.prof = clamp(keep, 0, S.profiles.length-1);
+  sel.value = AERO.prof;
+}
+
+function aeroHint(){
+  const k = $("#aeroBody").value;
+  $("#aeroAhint").textContent =
+    k === "ell"  ? "Эллипс: 0° — носом в поток, 90° — поперёк. Одно и то же тело, два положения." :
+    k === "plate" ? "Плита: угол к потоку. С потоком срыв растёт, след становится шире." :
+                    "Профиль: угол атаки, 0° — хорда по потоку.";
+}
+
+function aeroOnShow(){
+  aeroFillProf();
+  aeroHint();
+  if(!AERO.s) aeroBuild();
+  aeroRender();
+  aeroStat();
+  aeroChart();
+}
+
+/* ---------- подключение ---------- */
+(function aeroWiring(){
+  if(!$("#tab-aero")) return;
+
+  $("#aeroRun").onclick = function(){ AERO.run ? aeroStop() : aeroStart(); };
+  $("#aeroReset").onclick = function(){ aeroRebuild(); };
+
+  $("#aeroBody").onchange = function(){ aeroHint(); aeroRebuild(); };
+  $("#aeroRe").onchange = aeroRebuild;
+  $("#aeroGrid").onchange = aeroRebuild;
+  $("#aeroProf").onchange = function(){ AERO.prof = +this.value; aeroRebuild(); };
+  $("#aeroA").oninput = function(){ $("#aeroAV").textContent = this.value + "°"; };
+  $("#aeroA").onchange = aeroRebuild;
+  $("#aeroLines").onchange = function(){ AERO.linesT = -1; aeroRender(); };
+  $("#aeroShade").onchange = aeroRender;
+
+  const modes = $$("#aeroModes button");
+  for(let i=0;i<modes.length;i++){
+    (function(b){
+      b.onclick = function(){
+        AERO.mode = b.dataset.am;
+        for(let j=0;j<modes.length;j++) modes[j].className = (modes[j] === b) ? "pri" : "gh";
+        const hint = $("#aero3dHint");
+        if(hint) hint.hidden = (AERO.mode !== "3d");
+        const cv = $("#aeroCanvas");
+        if(cv) cv.style.cursor = (AERO.mode === "3d") ? "grab" : "";
+        aeroRender();
+      };
+    })(modes[i]);
+  }
+
+  // 3D: тело крутится мышкой
+  const cv3 = $("#aeroCanvas");
+  if(cv3){
+    cv3.addEventListener("mousedown", function(e){
+      if(AERO.mode !== "3d") return;
+      AERO.drag = { x:e.clientX, y:e.clientY };
+      cv3.style.cursor = "grabbing";
+      e.preventDefault();
+    });
+  }
+  window.addEventListener("mousemove", function(e){
+    if(!AERO.drag) return;
+    AERO.yaw += (e.clientX - AERO.drag.x)*0.008;
+    AERO.pitch = clamp(AERO.pitch + (e.clientY - AERO.drag.y)*0.006, -1.15, 1.15);
+    AERO.drag.x = e.clientX; AERO.drag.y = e.clientY;
+    aeroRender();
+  });
+  window.addEventListener("mouseup", function(){
+    if(!AERO.drag) return;
+    AERO.drag = null;
+    const cv = $("#aeroCanvas");
+    if(cv && AERO.mode === "3d") cv.style.cursor = "grab";
+  });
+
+  // своя вкладка: switchTab уже пересчитал размеры, рисуем сразу и на следующем кадре
+  const btn = $('#tabs button[data-tab="aero"]');
+  if(btn) btn.addEventListener("click", function(){
+    aeroOnShow();
+    requestAnimationFrame(aeroOnShow);
+  });
+})();
 </script>
 </body>
 </html>
