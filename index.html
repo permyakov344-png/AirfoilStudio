@@ -773,10 +773,42 @@ table.pts tr:hover td{background:#151d29}
       <div class="sep"></div>
       <div class="hd">Числа</div>
       <div class="hint" id="aeroNums" style="font-family:Consolas,monospace">—</div>
+      <div class="hint" style="font-size:11px">Строка «вихри» ищет период срыва по колебаниям Cl
+        за последние 4000 шагов: колебаний нет — след спокойный; есть — вихри отрываются по очереди.
+        Для этого нужно прогнать расчёт до ~4500 шагов.</div>
       <div class="hint">Cd и Cl — оценка по методу моментум-обмена: считается плоское сечение в канале
         с гладкими стенками, отсчёт по характерному размеру тела (хорда, длина, диаметр).
         Годится, чтобы сравнить положения тела; цифр для тела в пространстве это не даёт.
         Cd профиля завышен — малый радиус входной кромки на сетке не разрешается.</div>
+
+      <div class="sep"></div>
+      <div class="hd">Критические точки</div>
+      <div class="hint" style="font-size:11px;line-height:1.55">
+        <b>Re</b> — отношение инерции к вязкости: скорость × размер / вязкость.
+        Вязкости много — поток прилипает к телу и след ровный; мало — рвётся вихрями.<br><br>
+        <b>Почему шкала с 50.</b> У тела в потоке порог: при малом Re след неподвижен —
+        два встречных пузыря, вихри не срываются вовсе. С ростом Re симметрия ломается:
+        вихри начинают отрываться по очереди сверху и снизу и уносятся вниз по потоку
+        (улица Кармана). У свободного круга порог около Re ≈ 47 — это нижняя граница
+        того, что вообще имеет смысл считать. У нас порог сдвинут узким каналом,
+        поэтому его не называют, а находят: строка «вихри» в Числах переключается
+        с «след спокойный» на «срываются, период N шагов».<br><br>
+        <b>50…400.</b> 50 — вязкий режим, след держится ровным; с ростом Re периодика
+        включается и становится устойчивой. Выше не берём: решатель упирается в предел
+        (τ приближается к 0.5), а турбулентный переход и кризис сопротивления у круга
+        при Re ≈ 5·10⁵ в браузер не влезают.<br><br>
+        <b>Размер считается по-разному.</b> У эллипса Re указан по его длине. Лёг
+        поперёк — поперёк вся длина; носом в поток — поперёк половина, и настоящий Re
+        вдвое меньше. Один и тот же указатель, а результат разный: поперёк вихри
+        срываются, носом след чаще остаётся ровным. Переключите угол 0 ↔ 90 и
+        сравните сами.<br><br>
+        <b>Критический угол.</b> У профиля — угол срыва: пока график Cl по углу прямой,
+        поток прижат к телу; где линия согнулась — начался отрыв. Смотреть на
+        «Вихрях» (красное и синее по очереди — это и есть срывающиеся вихри),
+        на «Скорости» (тёмная медленная полоса вдоль верхней кромки) и по излому
+        на графике. Настоящий угол срыва (10…15° у профиля) эта сетка не разрешает —
+        отрыв виден слишком поздно, и это честное ограничение грубого расчёта.
+      </div>
 
       <div class="sep"></div>
       <div class="hd">Cd, Cl по углу</div>
@@ -7901,7 +7933,8 @@ const AERO_GRID = { s:[176,112], m:[264,168], l:[352,224] };
 
 const AERO = { s:null, run:false, raf:0, mode:"speed", curve:[], prof:0,
                off:null, octx:null, img:null, linesT:0,
-               yaw:0.62, pitch:-0.40, drag:null, mesh:null, meshKey:"" };
+               yaw:0.62, pitch:-0.40, drag:null, mesh:null, meshKey:"",
+               sig:[] };
 
 /* ---------- геометрия тела: контур + масштаб (клеток на единицу контура) ---------- */
 function aeroGeom(kind, nx, ny){
@@ -7985,13 +8018,23 @@ function aeroBuild(){
   const tau = 0.5 + 3*nu;
   const N = nx*ny;
   const f = new Float32Array(N*9), fn = new Float32Array(N*9);
-  const usq = 1.5*U*U;
+  // Начальное возмущение ~1 % скорости. Без него симметричное тело в
+  // симметричном канале остаётся симметричным до машинной точности и вихри
+  // не срываются никогда — реальный поток возмущён всегда.
+  let seed = 1234567;
+  const rnd = function(){
+    seed = (seed*16807) % 2147483647;
+    return seed/2147483647 - 0.5;
+  };
   for(let i=0;i<N;i++){
     if(ra.solid[i]) continue;
     const b = i*9;
+    const u1 = U + 0.01*U*rnd();
+    const v1 = 0.02*U*rnd();
+    const q = 1.5*(u1*u1 + v1*v1);
     for(let k=0;k<9;k++){
-      const cu = 3*AERO_EX[k]*U;
-      f[b+k] = AERO_W[k]*(1+cu+0.5*cu*cu-usq);
+      const cu = 3*(AERO_EX[k]*u1 + AERO_EY[k]*v1);
+      f[b+k] = AERO_W[k]*(1+cu+0.5*cu*cu-q);
     }
   }
   AERO.s = { nx, ny, U, Re, nu, tau, omega:1/tau, solid:ra.solid, geom:ra.geom,
@@ -8069,6 +8112,10 @@ function aeroStep(n){
   // fy набирается по EY решателя, а строка сетки растёт вниз — значит, «вверх»
   // это отрицательное fy, и знак Cl надо перевернуть.
   const rawCd = fx/(n*q), rawCl = -fy/(n*q);
+  // отдельный сигнал подъёмной силы — по нему ищем период срыва вихрей
+  const sig = AERO.sig;
+  sig.push(S.t, rawCl);
+  if(sig.length > 9000) sig.splice(0, 400);
   // Сглаживание привязано к числу шагов, а не к числу вызовов: иначе при
   // разных кусках шага цифры «плывут» и никогда не сходятся.
   const w = Math.min(1, n/800);
@@ -8467,6 +8514,40 @@ function aeroChart(){
 }
 
 /* ---------- состояние и управление ---------- */
+/* Срыв вихрей по сигналу подъёмной силы: период и число Страухаля.
+   Период берётся из нулевых пересечений Cl вокруг его среднего —
+   у спокойного следа пересечений почти нет, у улицы Кармана их ровно
+   два на период. Число Страухаля St = f·D/U = D/(U·T). */
+function aeroVort(S){
+  const sig = AERO.sig;
+  const n = sig.length >> 1;
+  if(n < 60) return "вихри: —";
+  const tEnd = sig[(n-1)*2];
+  // окно: последние 4000 шагов, но не раньше 1000-го — разгон пропускаем
+  const tWant = Math.max(tEnd - 4000, 1000);
+  let i = 0;
+  while(i < n-1 && sig[i*2] < tWant) i++;
+  const span0 = tEnd - sig[i*2];
+  if(span0 < 3500) return "вихри: ждём шаг " + tEnd + "/4500";
+
+  let m = 0, k = 0;
+  for(let j=i;j<n;j++){ m += sig[j*2+1]; k++; }
+  m /= k;
+
+  let cross = 0, amp = 0, prev = sig[i*2+1] - m;
+  for(let j=i+1;j<n;j++){
+    const v = sig[j*2+1] - m;
+    if((prev < 0 && v >= 0) || (prev > 0 && v <= 0)) cross++;
+    const a = v < 0 ? -v : v;
+    if(a > amp) amp = a;
+    prev = v;
+  }
+  const span = span0;
+  if(cross < 4 || amp < 2e-3) return "вихри: след спокойный, срыва нет";
+  const period = 2*span/cross;
+  return "вихри: срываются, период " + Math.round(period) + " шагов";
+}
+
 function aeroStat(){
   const S = AERO.s;
   const st = $("#aeroStat"), nm = $("#aeroNums");
@@ -8475,7 +8556,8 @@ function aeroStat(){
   nm.innerHTML = "Cd " + S.cd.toFixed(3) + "   Cl " + S.cl.toFixed(3) +
     "<br>Re " + S.Re + "   сетка " + S.nx + "×" + S.ny +
     "<br>тело " + Math.round(S.ref) + " кл. по длине, фронт. " + S.Af + " кл." +
-    "<br>τ " + S.tau.toFixed(3);
+    "<br>τ " + S.tau.toFixed(3) +
+    "<br>" + aeroVort(S);
 }
 
 function aeroRecord(){
@@ -8534,6 +8616,8 @@ function aeroRebuild(){
   aeroStop();
   aeroBuild();
   AERO.sl = null;
+  AERO.sig.length = 0;
+  AERO.mesh = null;
   aeroRender();
   aeroStat();
 }
@@ -8576,10 +8660,15 @@ function aeroOnShow(){
   $("#aeroRun").onclick = function(){ AERO.run ? aeroStop() : aeroStart(); };
   $("#aeroReset").onclick = function(){ aeroRebuild(); };
 
-  $("#aeroBody").onchange = function(){ aeroHint(); aeroRebuild(); };
+  // выбрали другое тело — профиль всегда ложится горизонтально, без унаследованного угла
+  const angleZero = function(){
+    $("#aeroA").value = "0";
+    $("#aeroAV").textContent = "0°";
+  };
+  $("#aeroBody").onchange = function(){ angleZero(); aeroHint(); aeroRebuild(); };
   $("#aeroRe").onchange = aeroRebuild;
   $("#aeroGrid").onchange = aeroRebuild;
-  $("#aeroProf").onchange = function(){ AERO.prof = +this.value; aeroRebuild(); };
+  $("#aeroProf").onchange = function(){ AERO.prof = +this.value; angleZero(); aeroRebuild(); };
   $("#aeroA").oninput = function(){ $("#aeroAV").textContent = this.value + "°"; };
   $("#aeroA").onchange = aeroRebuild;
   $("#aeroLines").onchange = function(){ AERO.linesT = -1; aeroRender(); };
