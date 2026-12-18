@@ -1,8 +1,8 @@
 ﻿Airfoil Studio — состояние архива разработки
-Обновлено: 17.12.2026 15:39
+Обновлено: 18.12.2026 09:25
 Источник: C:\Users\user\Desktop\AirfoilStudio
 Файлов в папке "программа": 6
-index.html: 790 КБ, SHA256 CBB88D3CF749A4B6D329C1E1EF3CE5E2B82B294E0C40DB0F73BEE9F754987AEF
-XP-версия: 840 КБ, SHA256 F80576A8CBE8E692F16B458A2B79F9ADA24157C0081CA527094A4C148685B51B
+index.html: 793 КБ, SHA256 D4CC433471A1A1638FE46FB0094C7A66594C20A8769D92A6C37742F7173B58E5
+XP-версия: 844 КБ, SHA256 ABA2C2D9EE584B26B67BAEBFAB2C82A4C2DE7DBB0AC5443533311476D510CB16
 Снимков: 40
-Zip: C:\Users\user\Desktop\AirfoilStudio\AirfoilStudio-Разработка.zip (55,8 МБ)
+Zip: C:\Users\user\Desktop\AirfoilStudio\AirfoilStudio-Разработка.zip (55,9 МБ)

@@ -70,6 +70,20 @@ button.gh:hover{color:var(--txt)}
 button:disabled{opacity:.45;cursor:default}
 button.mini{padding:3px 9px;font-size:11px;border-radius:6px;color:var(--dim);background:transparent;border-color:transparent}
 button.mini:hover{color:var(--txt);background:var(--panel2)}
+/* Карта «где что смотреть» во вкладке «Продувка» */
+.aMap{display:flex;flex-direction:column;gap:4px;margin:5px 0 6px}
+.aMapR{display:block;width:100%;text-align:left;white-space:normal;
+  background:transparent;border:1px solid var(--line);border-radius:7px;
+  padding:5px 7px;font-size:11px;line-height:1.45;color:var(--dim);cursor:pointer}
+.aMapR:hover{background:var(--panel2);border-color:#3a4a63;color:var(--txt)}
+.aMapR b{color:#cfe5ff}
+.aN{display:inline-block;width:15px;height:15px;line-height:14px;border-radius:50%;
+  background:var(--acc);color:#08111d;font-size:10px;font-weight:700;text-align:center;
+  font-family:"Segoe UI",system-ui,sans-serif;
+  margin-right:5px;vertical-align:middle;flex:0 0 auto}
+.aeroHL{animation:aeroHL 1.3s ease-in-out 2}
+@keyframes aeroHL{0%,100%{box-shadow:0 0 0 0 rgba(78,161,255,0)}
+  50%{box-shadow:0 0 0 4px rgba(78,161,255,.7)}}
 button.mini.act{background:#20304a;color:#cfe5ff;border-color:#2f4a6e}
 
 .list{flex:1 1 auto;min-height:80px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:#0e141d}
@@ -723,6 +737,27 @@ table.pts tr:hover td{background:#151d29}
       <div class="hd">Продувка <span class="pill">2D · LBM</span></div>
       <div class="hint">Поток слева направо вокруг тела: поле, линии тока, след, сопротивление.
         Считает решатель lattice-Boltzmann прямо в браузере. Плоское сечение, оценка — не 3D-CFD.</div>
+
+      <div class="sep"></div>
+      <div class="hd">Где что смотреть</div>
+      <div class="hint" style="font-size:11px">Пять мест, где живут критические величины.
+        Нажми строку — элемент подсветится.</div>
+      <div class="aMap">
+        <button class="aMapR" data-go="aeroReF"><span class="aN">1</span><b>Рейнольдс</b> — порог
+          срыва: мало — след ровный, много — вихри идут по очереди. Шкала с 50: ниже ≈ 47
+          срываться нечему.</button>
+        <button class="aMapR" data-go="aeroAF"><span class="aN">2</span><b>Угол к потоку</b> —
+          критический угол. Пока Cl растёт прямо, поток прижат; где график согнулся — отрыв.</button>
+        <button class="aMapR" data-go="aeroMV"><span class="aN">3</span><b>Картина → Вихри</b> —
+          как это выглядит: красное и синее по очереди за телом и есть срывающиеся вихри.</button>
+        <button class="aMapR" data-go="aeroVort"><span class="aN">4</span><b>Строка «вихри»</b>
+          в Числах — показатель: «след спокойный» или «срываются, период N шагов».</button>
+        <button class="aMapR" data-go="aeroChartH"><span class="aN">5</span><b>График Cd, Cl
+          по углу</b> — где виден излом. Точки ложатся сами по остановке расчёта.</button>
+      </div>
+      <div class="hint" style="font-size:11px">Почему так — блок «Критические точки» ниже,
+        рядом с графиком.</div>
+
       <div class="sep"></div>
 
       <div class="grid2">
@@ -733,7 +768,7 @@ table.pts tr:hover td{background:#151d29}
             <option value="plate">Плита</option>
           </select>
         </label>
-        <label class="fld"><b>Рейнольдс</b>
+        <label class="fld" id="aeroReF"><b><span class="aN">1</span>Рейнольдс</b>
           <select id="aeroRe">
             <option value="50">50</option>
             <option value="100">100</option>
@@ -745,7 +780,7 @@ table.pts tr:hover td{background:#151d29}
 
       <label class="fld"><b>Профиль</b><select id="aeroProf"></select></label>
 
-      <label class="fld"><b>Угол к потоку <span id="aeroAV">0°</span></b>
+      <label class="fld" id="aeroAF"><b><span class="aN">2</span>Угол к потоку <span id="aeroAV">0°</span></b>
         <input type="range" id="aeroA" min="-40" max="90" step="5" value="0">
       </label>
       <div class="hint" style="font-size:11px" id="aeroAhint">Эллипс: 0° — носом, 90° — поперёк. Профиль и плита — угол атаки.</div>
@@ -784,7 +819,7 @@ table.pts tr:hover td{background:#151d29}
       <div class="row" id="aeroModes">
         <button class="pri" data-am="speed">Скорость</button>
         <button class="gh" data-am="press">Давление</button>
-        <button class="gh" data-am="vort">Вихри</button>
+        <button class="gh" id="aeroMV" data-am="vort"><span class="aN">3</span>Вихри</button>
         <button class="gh" data-am="3d">3D</button>
       </div>
       <div class="hint" style="font-size:11px" id="aero3dHint" hidden>3D — тело вырастает
@@ -798,6 +833,7 @@ table.pts tr:hover td{background:#151d29}
       <div class="sep"></div>
       <div class="hd">Числа</div>
       <div class="hint" id="aeroNums" style="font-family:Consolas,monospace">—</div>
+      <div class="hint" style="font-family:Consolas,monospace"><span class="aN">4</span><span id="aeroVort">вихри: —</span></div>
       <div class="hint" style="font-size:11px">Строка «вихри» ищет период срыва по колебаниям Cl
         за последние 4000 шагов: колебаний нет — след спокойный; есть — вихри отрываются по очереди.
         Для этого нужно прогнать расчёт до ~4500 шагов.</div>
@@ -836,7 +872,7 @@ table.pts tr:hover td{background:#151d29}
       </div>
 
       <div class="sep"></div>
-      <div class="hd">Cd, Cl по углу</div>
+      <div class="hd" id="aeroChartH"><span class="aN">5</span>Cd, Cl по углу</div>
       <div class="cvWrap" style="flex:0 0 120px;min-height:120px"><canvas id="aeroChart"></canvas></div>
       <div class="hint" style="font-size:11px">Точки ложатся сами, когда расчёт останавливаешь.</div>
     </div>
@@ -11009,14 +11045,17 @@ function aeroVort(S) {
 function aeroStat() {
   var S = AERO.s;
   var st = $("#aeroStat"),
-    nm = $("#aeroNums");
+    nm = $("#aeroNums"),
+    vt = $("#aeroVort");
   if (!S) {
     st.textContent = "нет расчёта";
     nm.textContent = "—";
+    if (vt) vt.textContent = "вихри: —";
     return;
   }
   st.textContent = (AERO.run ? "шаг " : "остановлено, шаг ") + S.t;
-  nm.innerHTML = "Cd " + S.cd.toFixed(3) + "   Cl " + S.cl.toFixed(3) + "<br>Re " + S.Re + "   сетка " + S.nx + "×" + S.ny + "<br>тело " + Math.round(S.ref) + " кл. по длине, фронт. " + S.Af + " кл." + "<br>τ " + S.tau.toFixed(3) + "<br>" + aeroVort(S);
+  nm.innerHTML = "Cd " + S.cd.toFixed(3) + "   Cl " + S.cl.toFixed(3) + "<br>Re " + S.Re + "   сетка " + S.nx + "×" + S.ny + "<br>тело " + Math.round(S.ref) + " кл. по длине, фронт. " + S.Af + " кл." + "<br>τ " + S.tau.toFixed(3);
+  if (vt) vt.textContent = aeroVort(S);
 }
 function aeroRecord() {
   var S = AERO.s;
@@ -11147,8 +11186,23 @@ function aeroOnShow() {
     aeroRender();
   };
   $("#aeroShade").onchange = aeroRender;
+
+  // карта «Где что смотреть»: нажатая строка подсвечивает свой элемент
+  var mapRows = $$(".aMapR");
+  for (var i = 0; i < mapRows.length; i++) {
+    mapRows[i].onclick = function () {
+      var t = document.getElementById(this.getAttribute("data-go"));
+      if (!t) return;
+      t.classList.remove("aeroHL");
+      void t.offsetWidth; // перезапуск анимации подсветки
+      t.classList.add("aeroHL");
+      setTimeout(function () {
+        t.classList.remove("aeroHL");
+      }, 2900);
+    };
+  }
   var modes = $$("#aeroModes button");
-  for (var i = 0; i < modes.length; i++) {
+  for (var _i60 = 0; _i60 < modes.length; _i60++) {
     (function (b) {
       b.onclick = function () {
         AERO.mode = b.dataset.am;
@@ -11159,7 +11213,7 @@ function aeroOnShow() {
         if (cv) cv.style.cursor = AERO.mode === "3d" ? "grab" : "";
         aeroRender();
       };
-    })(modes[i]);
+    })(modes[_i60]);
   }
 
   // 3D: тело крутится мышкой
